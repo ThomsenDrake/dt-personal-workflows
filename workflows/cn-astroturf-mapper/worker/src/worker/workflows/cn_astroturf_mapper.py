@@ -172,6 +172,7 @@ class AstroturfMapperInput(BaseModel):
     expand_seed_max: int = 5000                # cap on the seed set (seeded sample when larger)
     expand_rater_note_cap: int = 500           # reservoir cap on notes recorded per seed rater (pass A)
     expand_note_fanin_cap: int = 5000          # notes whose TOTAL rater fan-in exceeds this are skipped (mega-notes)
+    expand_note_cap: int = 500000              # cap on distinct seed notes tracked in pass A (bounds note_agg memory by config)
     expand_min_shared_notes: int = 2           # rater must share >= this many seed notes to become a participant
     expand_max_participants: int = 20000       # cap on the emitted participant_ids list (payload cap)
 
@@ -954,11 +955,11 @@ def permutation_null(rater_notes: dict, min_overlap: float, min_cluster_size: in
 # campaign by re-streaming the already-resolved ratings shard URLs:
 #   pass A — rows whose raterParticipantId is a seed: record seed -> (noteId, direction)
 #            as a seeded reservoir of at most expand_rater_note_cap pairs per seed (evicting
-#            a pair rolls it out of the note map, so the note -> seed-raters map is bounded
-#            by expand_seed_max x expand_rater_note_cap entries no matter how many notes a
-#            seed rated) and note -> seed raters/directions; notes whose TOTAL rater fan-in
-#            exceeds expand_note_fanin_cap are dropped when their row block ends (mega-notes
-#            would swamp the expansion with organic raters)
+#            a pair rolls it out of the note map) and note -> seed raters/directions, with a
+#            global cap of expand_note_cap distinct notes in the note map (notes beyond the
+#            cap are skipped and counted) so pass-A memory is bounded by config, not by the
+#            data; notes whose TOTAL rater fan-in exceeds expand_note_fanin_cap are dropped
+#            when their row block ends (mega-notes would swamp pass B with organic raters)
 #   seed_notes = notes touched by >= 1 seed and not mega-excluded
 #   pass B — rows whose noteId is in seed_notes: count, per rater, how many DISTINCT seed
 #            notes they share (duplicate (noteId, rater) rows counted once) with direction +
@@ -995,17 +996,19 @@ class _ExpansionPassA:
 
     Memory-bounded by config, not by the data: each seed records at most `rater_note_cap`
     (note, direction) pairs in a seeded reservoir (an evicted pair is rolled out of
-    `note_agg`), so `note_agg` holds at most seed_max x rater_note_cap entries no matter how
-    many notes the seeds rated in total. Notes whose TOTAL rater fan-in exceeds
-    `note_fanin_cap` are dropped from seed_notes when their row block ends (the shards
-    stream noteId-sorted, so a note's rows are contiguous) — this is what keeps viral
-    mega-notes from swamping pass B with organic raters, and it can actually fire because
-    total fan-in is not bounded by the seed-set cap."""
+    `note_agg`), and `note_agg` itself holds at most `note_cap` distinct notes (further new
+    notes are skipped and counted in `note_cap_skipped`), so pass-A memory is capped by
+    min(note_cap, seed_max x rater_note_cap) entries no matter how many notes the seeds
+    rated. Notes whose TOTAL rater fan-in exceeds `note_fanin_cap` are dropped from
+    seed_notes when their row block ends (the shards stream noteId-sorted, so a note's rows
+    are contiguous) — this is what keeps viral mega-notes from swamping pass B with organic
+    raters, and it can actually fire because total fan-in is not bounded by the seed-set cap."""
 
-    def __init__(self, seeds, rater_note_cap: int, note_fanin_cap: int, rng):
+    def __init__(self, seeds, rater_note_cap: int, note_fanin_cap: int, rng, note_cap: int = 500000):
         self.seeds = set(seeds)
         self.rater_note_cap = rater_note_cap
         self.note_fanin_cap = note_fanin_cap
+        self.note_cap = note_cap
         self.rng = rng
         self.note_agg = {}     # noteId -> {"raters": set, "helpful": int, "not_helpful": int}
         self.excluded = set()  # notes whose TOTAL fan-in exceeded the cap (mega-notes)
@@ -1013,6 +1016,7 @@ class _ExpansionPassA:
         self.seed_note_lists = {}  # seed -> reservoir-capped list of (noteId, direction)
         self.seed_seen = {}    # seed -> #rows seen for that seed (reservoir draw denominator)
         self.rows_scanned = 0
+        self.note_cap_skipped = 0  # (seed, note) pairs skipped because note_agg was at note_cap
         self._cur_nid = None   # rows stream noteId-sorted: total fan-in is counted per block
         self._cur_total = 0
 
@@ -1032,6 +1036,11 @@ class _ExpansionPassA:
         agg = self.note_agg.get(nid)
         if agg is not None and pid in agg["raters"]:
             return  # duplicate (seed, note) row: counted once
+        if agg is None and len(self.note_agg) >= self.note_cap:
+            # global note cap: note_agg is bounded by config (not by the data), so pass A
+            # cannot OOM the worker however many distinct notes the seeds rated
+            self.note_cap_skipped += 1
+            return
         d = _note_direction((row.get("helpfulnessLevel") or "").upper())
         # seeded reservoir over the seed's (note, direction) pairs: once the cap is full every
         # further row still draws (j = rng.randrange(seen)), so the recorded sample stays
@@ -1108,13 +1117,16 @@ class _ExpansionPassA:
             "seed_note_lists": self.seed_note_lists,
             "rows_scanned": self.rows_scanned,
             "fanin_excluded": len(self.excluded),
+            "note_cap_skipped": self.note_cap_skipped,
         }
 
 
-def expansion_pass_a(rows, seeds, rater_note_cap: int = 500, note_fanin_cap: int = 5000, rng=None) -> dict:
+def expansion_pass_a(rows, seeds, rater_note_cap: int = 500, note_fanin_cap: int = 5000,
+                     rng=None, note_cap: int = 500000) -> dict:
     """Sync driver of pass A over an iterable of ratings rows (unit tests; the activity
     streams rows through the same _ExpansionPassA)."""
-    pa = _ExpansionPassA(seeds, rater_note_cap, note_fanin_cap, rng or random.Random(EXPANSION_RNG_SEED))
+    pa = _ExpansionPassA(seeds, rater_note_cap, note_fanin_cap, rng or random.Random(EXPANSION_RNG_SEED),
+                         note_cap=note_cap)
     for row in rows:
         pa.update(row)
     return pa.result()
@@ -1426,6 +1438,7 @@ def _expansion_params(p, max_rows: int) -> dict:
         "expand_seed_max": p.expand_seed_max,
         "expand_rater_note_cap": p.expand_rater_note_cap,
         "expand_note_fanin_cap": p.expand_note_fanin_cap,
+        "expand_note_cap": p.expand_note_cap,
         "expand_min_shared_notes": p.expand_min_shared_notes,
         "expand_max_participants": p.expand_max_participants,
         "max_rows": max_rows,
@@ -1528,9 +1541,10 @@ def build_participant_expansion_vector(expansion: dict, note_handle: dict, rater
 async def run_participant_expansion(shard_urls: list, seed_ids: list, p) -> dict:
     """Phase-2 expansion driver: re-stream the already-resolved ratings shard URLs, pass A
     (seed rows) then pass B (rows on seed notes) per expansion level, logging each pass like
-    the V6 baseline pass. Memory-bounded by config (pass A records at most
-    expand_seed_max x expand_rater_note_cap seed-note pairs; pass B spills pid-sorted counter
-    chunks to disk every EXPANSION_SPILL_RATERS raters) and deterministic (seeded rng).
+    the V6 baseline pass. Memory-bounded by config (pass A tracks at most expand_note_cap
+    distinct seed notes and expand_seed_max x expand_rater_note_cap seed-note pairs; pass B
+    spills pid-sorted counter chunks to disk every EXPANSION_SPILL_RATERS raters) and
+    deterministic (seeded rng).
     Every temp file is tracked and swept when the run raises mid-pass, so an activity retry
     cannot leak spill/level/participants files into /tmp."""
     import httpx
@@ -1551,7 +1565,8 @@ async def run_participant_expansion(shard_urls: list, seed_ids: list, p) -> dict
             for level in range(1, levels + 1):
                 logger.info("cn expansion pass A level=%d: streaming %d ratings shards filtered on %d seed raters",
                             level, len(shard_urls), len(cur_seeds))
-                pa = _ExpansionPassA(cur_seeds, p.expand_rater_note_cap, p.expand_note_fanin_cap, rng)
+                pa = _ExpansionPassA(cur_seeds, p.expand_rater_note_cap, p.expand_note_fanin_cap, rng,
+                                     note_cap=p.expand_note_cap)
                 rows_a = 0
                 for url in shard_urls:
                     async for row in _aiter_tsv_rows(client, url):
@@ -1563,10 +1578,12 @@ async def run_participant_expansion(shard_urls: list, seed_ids: list, p) -> dict
                 seed_h = sum(1 for m in note_majority.values() if m == "helpful")
                 seed_n = sum(1 for m in note_majority.values() if m == "not_helpful")
                 fanin_excluded = res_a["fanin_excluded"]
-                logger.info("cn expansion pass A level=%d done: rows_scanned=%d seed_notes=%d fanin_excluded=%d",
-                            level, rows_a, len(seed_notes), fanin_excluded)
+                note_cap_skipped = res_a["note_cap_skipped"]
+                logger.info("cn expansion pass A level=%d done: rows_scanned=%d seed_notes=%d fanin_excluded=%d note_cap_skipped=%d",
+                            level, rows_a, len(seed_notes), fanin_excluded, note_cap_skipped)
                 passes.append({"level": level, "pass": "A", "shards": len(shard_urls), "rows_scanned": rows_a,
-                               "seed_notes": len(seed_notes), "fanin_excluded": fanin_excluded})
+                               "seed_notes": len(seed_notes), "fanin_excluded": fanin_excluded,
+                               "note_cap_skipped": note_cap_skipped})
                 res_a = None
                 pa = None
                 logger.info("cn expansion pass B level=%d: streaming %d ratings shards filtered on %d seed notes",

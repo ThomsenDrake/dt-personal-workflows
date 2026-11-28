@@ -759,3 +759,25 @@ def test_run_participant_expansion_level_files_stay_pid_sorted(monkeypatch):
     assert parts["a0"]["shared"] == 0 and parts["a0"]["level"] == 0  # placeholder, level 0
     assert parts["s1"]["shared"] == 1 and parts["s1"]["level"] == 0
     os.unlink(exp["participants_file"])
+
+
+def test_pass_a_note_cap_bounds_note_agg_and_counts_skipped():
+    # pass-A memory must be bounded by config: once note_agg holds note_cap distinct notes,
+    # further NEW notes are skipped (and counted), while already-tracked notes still
+    # accumulate raters — this is what keeps the 4-handle run from OOMing the worker
+    rows = [_row(f"n{i}", "s1", "HELPFUL") for i in range(10)]
+    rows += [_row("n0", "s2", "NOT_HELPFUL")]  # already-tracked note: still recorded
+    res = expansion_pass_a(rows, {"s1", "s2"}, rater_note_cap=100, note_fanin_cap=1000, note_cap=3)
+    assert len(res["note_agg"]) == 3
+    assert res["seed_notes"] == {"n0", "n1", "n2"}
+    assert res["note_cap_skipped"] == 7
+    assert res["seed_shared"]["s1"] == 3 and res["seed_shared"]["s2"] == 1
+    assert res["note_agg"]["n0"]["raters"] == {"s1", "s2"}
+    assert res["note_agg"]["n0"]["not_helpful"] == 1
+    # deterministic under the seeded rng
+    again = expansion_pass_a(rows, {"s1", "s2"}, rater_note_cap=100, note_fanin_cap=1000, note_cap=3,
+                             rng=random.Random(mod.EXPANSION_RNG_SEED))
+    assert again["seed_notes"] == res["seed_notes"] and again["note_cap_skipped"] == 7
+    # the cap is reported in the vector params
+    p = AstroturfMapperInput(target_handles=["h"])
+    assert mod._expansion_params(p, 10)["expand_note_cap"] == 500000

@@ -1,0 +1,25 @@
+{
+  "name": "x-wrapped-drake",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 4179 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "deploy": "npm run build && wrangler deploy",
+    "preview": "vite preview --host 127.0.0.1 --port 4179 --strictPort",
+    "fetch": "tsx scripts/fetch.ts",
+    "example": "tsx scripts/build-example.ts",
+    "publish": "tsx scripts/publish-real.ts",
+    "og": "tsx scripts/og.ts",
+    "test": "tsx --test lib/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "puppeteer-core": "^24.15.0",
+    "tsx": "^4.20.3",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "wrangler": "^4.24.0"
+  }
+}

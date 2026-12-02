@@ -1,0 +1,71 @@
+# Build sites/x-wrapped on pull requests, and deploy the Worker on main.
+#
+# Secrets, set on this repository (not the MSREVIEW_* review secrets):
+#   CLOUDFLARE_API_TOKEN    Edit Cloudflare Workers, plus Zone > Workers Routes > Write
+#                           on draket.xyz the first time the custom domain is attached
+#   CLOUDFLARE_ACCOUNT_ID   account that owns the x-wrapped-drake Worker
+#
+# Docs: https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/
+name: Deploy X Wrapped
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'sites/x-wrapped/**'
+      - '.github/workflows/deploy-x-wrapped.yml'
+  pull_request:
+    paths:
+      - 'sites/x-wrapped/**'
+      - '.github/workflows/deploy-x-wrapped.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x-wrapped-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: sites/x-wrapped
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sites/x-wrapped/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  deploy:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sites/x-wrapped/package-lock.json
+      - run: npm ci
+        working-directory: sites/x-wrapped
+      - run: npm run build
+        working-directory: sites/x-wrapped
+      - uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: sites/x-wrapped
+          packageManager: npm
+          wranglerVersion: "4.170.0"
+          command: deploy

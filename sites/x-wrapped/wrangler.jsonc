@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "x-wrapped-drake",
+  "compatibility_date": "2026-12-02",
+  "main": "./worker/index.ts",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "html_handling": "auto-trailing-slash",
+    // HTML navigations get OG tags rewritten from data/manifest.json.
+    // Hashed assets, data files, and share images are served directly.
+    "run_worker_first": ["/*", "!/assets/*", "!/data/*", "!/share/*", "!/favicon.svg", "!/robots.txt"]
+  },
+  // draket.xyz must already be a zone on the same Cloudflare account.
+  // The first deploy that adds this domain needs Zone > Workers Routes > Write.
+  "routes": [
+    { "pattern": "wrapped.draket.xyz", "custom_domain": true }
+  ]
+}

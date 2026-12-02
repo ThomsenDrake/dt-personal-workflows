@@ -1,0 +1,48 @@
+{
+  "example": true,
+  "host": "ThomsenDrake",
+  "hostName": "ThomsenDrake",
+  "year": 2026,
+  "counted": 6,
+  "followersListed": 8,
+  "posts": 160,
+  "views": 60990,
+  "handles": {
+    "ex_ada": {
+      "name": "Example Ada",
+      "persona": "The Reply Guy",
+      "posts": 40,
+      "example": true
+    },
+    "ex_bao": {
+      "name": "Example Bao",
+      "persona": "The Curator",
+      "posts": 30,
+      "example": true
+    },
+    "ex_cio": {
+      "name": "Example Cio",
+      "persona": "The Broadcaster",
+      "posts": 24,
+      "example": true
+    },
+    "ex_dez": {
+      "name": "Example Dez",
+      "persona": "The Commentator",
+      "posts": 20,
+      "example": true
+    },
+    "ex_emi": {
+      "name": "Example Emi",
+      "persona": "The All-Rounder",
+      "posts": 24,
+      "example": true
+    },
+    "ex_fox": {
+      "name": "Example Fox",
+      "persona": "The Reply Guy",
+      "posts": 22,
+      "example": true
+    }
+  }
+}

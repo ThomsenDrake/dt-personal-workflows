@@ -1,0 +1,1626 @@
+{
+  "example": false,
+  "host": "ThomsenDrake",
+  "hostName": "Drake Thomsen 🏙",
+  "year": 2026,
+  "counted": 269,
+  "followersListed": 1786,
+  "posts": 30483,
+  "views": 18662482,
+  "handles": {
+    "permaoptimist": {
+      "name": "Benjamin Rameau 🙂",
+      "persona": "The Reply Guy",
+      "posts": 117,
+      "example": false
+    },
+    "cedriclaridon": {
+      "name": "Cedric Laridon",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "vitevitoo": {
+      "name": "Vito",
+      "persona": "The Curator",
+      "posts": 12,
+      "example": false
+    },
+    "pascalnet": {
+      "name": "Pascal Guay",
+      "persona": "The Reply Guy",
+      "posts": 21,
+      "example": false
+    },
+    "nicolas_toro_l": {
+      "name": "Nicolás T. Llanco",
+      "persona": "The Reply Guy",
+      "posts": 117,
+      "example": false
+    },
+    "iknowaguydotai": {
+      "name": "dk",
+      "persona": "The Reply Guy",
+      "posts": 8,
+      "example": false
+    },
+    "yes2crypto1": {
+      "name": "yes2crypto",
+      "persona": "The Curator",
+      "posts": 99,
+      "example": false
+    },
+    "claudiorodrigof": {
+      "name": "sei",
+      "persona": "The Reply Guy",
+      "posts": 7,
+      "example": false
+    },
+    "hamza_zaman_": {
+      "name": "Hamza Zaman",
+      "persona": "The All-Rounder",
+      "posts": 36,
+      "example": false
+    },
+    "danieltamart": {
+      "name": "Daniel",
+      "persona": "The Curator",
+      "posts": 43,
+      "example": false
+    },
+    "enlelien": {
+      "name": "Enle Lien",
+      "persona": "The All-Rounder",
+      "posts": 75,
+      "example": false
+    },
+    "hiranez": {
+      "name": "Hiram Sanchez",
+      "persona": "The Broadcaster",
+      "posts": 4,
+      "example": false
+    },
+    "emanuelerosss": {
+      "name": "Emanuele Rossini",
+      "persona": "The Curator",
+      "posts": 2,
+      "example": false
+    },
+    "esraaabutaleb": {
+      "name": "Esraa AbuTaleb",
+      "persona": "The Curator",
+      "posts": 5,
+      "example": false
+    },
+    "ams": {
+      "name": "Andres Martin Snitcofsky (No soy @rusosnith)",
+      "persona": "The Curator",
+      "posts": 47,
+      "example": false
+    },
+    "emcapablanca": {
+      "name": "Emanuel",
+      "persona": "The Reply Guy",
+      "posts": 61,
+      "example": false
+    },
+    "sridharrohan": {
+      "name": "Rohan Sridhar",
+      "persona": "The All-Rounder",
+      "posts": 6,
+      "example": false
+    },
+    "pranav_raj_18": {
+      "name": "pranav",
+      "persona": "The All-Rounder",
+      "posts": 310,
+      "example": false
+    },
+    "xarenoss1": {
+      "name": "HeatWave",
+      "persona": "The Curator",
+      "posts": 790,
+      "example": false
+    },
+    "mikemikemiiiiii": {
+      "name": "Mike.Mike.Miiiike",
+      "persona": "The Reply Guy",
+      "posts": 12,
+      "example": false
+    },
+    "leontidaniel": {
+      "name": "Daniel Leonti",
+      "persona": "The All-Rounder",
+      "posts": 167,
+      "example": false
+    },
+    "op12no2": {
+      "name": "Colin Jenkins",
+      "persona": "The Broadcaster",
+      "posts": 63,
+      "example": false
+    },
+    "gabonex515": {
+      "name": "Aldiie Routsz Reggae",
+      "persona": "The All-Rounder",
+      "posts": 26,
+      "example": false
+    },
+    "kayle77299255": {
+      "name": "Aquoat",
+      "persona": "The Curator",
+      "posts": 184,
+      "example": false
+    },
+    "prophetevo": {
+      "name": "Silver",
+      "persona": "The Curator",
+      "posts": 1,
+      "example": false
+    },
+    "vojtechp1": {
+      "name": "vojtechp",
+      "persona": "The Curator",
+      "posts": 14,
+      "example": false
+    },
+    "raj44270142": {
+      "name": "Raj Patel",
+      "persona": "The Reply Guy",
+      "posts": 49,
+      "example": false
+    },
+    "ndechal": {
+      "name": "Nicolas de Chalonge",
+      "persona": "The Curator",
+      "posts": 443,
+      "example": false
+    },
+    "popskot": {
+      "name": "ThunderX",
+      "persona": "The All-Rounder",
+      "posts": 25,
+      "example": false
+    },
+    "setsumon1": {
+      "name": "setsumon",
+      "persona": "The Reply Guy",
+      "posts": 18,
+      "example": false
+    },
+    "hornsbyhank": {
+      "name": "Hank Hornsby",
+      "persona": "The Curator",
+      "posts": 2,
+      "example": false
+    },
+    "dmartini17": {
+      "name": "DMartini",
+      "persona": "The Reply Guy",
+      "posts": 68,
+      "example": false
+    },
+    "thejaysee93": {
+      "name": "jaysee",
+      "persona": "The Reply Guy",
+      "posts": 13,
+      "example": false
+    },
+    "eevogeler": {
+      "name": "Ernesto Vogeler",
+      "persona": "The Curator",
+      "posts": 2,
+      "example": false
+    },
+    "thomas_steurer": {
+      "name": "Tom Steurer 🇪🇺",
+      "persona": "The Curator",
+      "posts": 5,
+      "example": false
+    },
+    "hminassim": {
+      "name": "Nass 🇫🇷🗽",
+      "persona": "The Reply Guy",
+      "posts": 20,
+      "example": false
+    },
+    "goreadytodie": {
+      "name": "𝗢𝗡𝗘 𝔪𝔞𝔫",
+      "persona": "The All-Rounder",
+      "posts": 449,
+      "example": false
+    },
+    "shourya27614638": {
+      "name": "shourya",
+      "persona": "The Broadcaster",
+      "posts": 3,
+      "example": false
+    },
+    "tusharmandhar20": {
+      "name": "Tushar Mandhare",
+      "persona": "The Curator",
+      "posts": 141,
+      "example": false
+    },
+    "gnarendrayadav6": {
+      "name": "Bella Thorn🤍",
+      "persona": "The Broadcaster",
+      "posts": 1,
+      "example": false
+    },
+    "olivia_dorey_ns": {
+      "name": "Olivia Dorey (she/her)",
+      "persona": "The Curator",
+      "posts": 165,
+      "example": false
+    },
+    "reirabeloficial": {
+      "name": "Reinaldo Rabelo 🇧🇷🇵🇹",
+      "persona": "The Commentator",
+      "posts": 478,
+      "example": false
+    },
+    "momo03608051": {
+      "name": "momo",
+      "persona": "The Curator",
+      "posts": 3,
+      "example": false
+    },
+    "delusional_0007": {
+      "name": "nothing________",
+      "persona": "The Reply Guy",
+      "posts": 168,
+      "example": false
+    },
+    "jchktmr": {
+      "name": "Jcqs Chktmr",
+      "persona": "The Reply Guy",
+      "posts": 18,
+      "example": false
+    },
+    "mrshivamb": {
+      "name": "Shivam Bhatnagar",
+      "persona": "The Reply Guy",
+      "posts": 59,
+      "example": false
+    },
+    "richardkimphd": {
+      "name": "Storygineer",
+      "persona": "The Reply Guy",
+      "posts": 220,
+      "example": false
+    },
+    "gigabird9": {
+      "name": "️️",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "lena_z01": {
+      "name": "Lena",
+      "persona": "The All-Rounder",
+      "posts": 587,
+      "example": false
+    },
+    "trstn_eth": {
+      "name": "trstn",
+      "persona": "The Curator",
+      "posts": 23,
+      "example": false
+    },
+    "rupurt": {
+      "name": "Alex Kwiatkowski",
+      "persona": "The All-Rounder",
+      "posts": 64,
+      "example": false
+    },
+    "bharat_melag": {
+      "name": "bharat melag",
+      "persona": "The Curator",
+      "posts": 11,
+      "example": false
+    },
+    "sodaways": {
+      "name": "0xSoda",
+      "persona": "The All-Rounder",
+      "posts": 176,
+      "example": false
+    },
+    "incolor33": {
+      "name": "incolor",
+      "persona": "The Curator",
+      "posts": 10,
+      "example": false
+    },
+    "martellfox": {
+      "name": "Martell Fahrer Fox 🧙‍♀️",
+      "persona": "The All-Rounder",
+      "posts": 30,
+      "example": false
+    },
+    "alienfrens": {
+      "name": "alien frens",
+      "persona": "The Curator",
+      "posts": 28,
+      "example": false
+    },
+    "dagriff369": {
+      "name": "Griff 🔺️🐶🐰",
+      "persona": "The Reply Guy",
+      "posts": 22,
+      "example": false
+    },
+    "fuzzy_logic_vrc": {
+      "name": "fuzzy_logic (vr/acc) 🍄",
+      "persona": "The Curator",
+      "posts": 41,
+      "example": false
+    },
+    "canelbi17": {
+      "name": "can elbi",
+      "persona": "The Commentator",
+      "posts": 116,
+      "example": false
+    },
+    "sam8hus": {
+      "name": "HussAR",
+      "persona": "The Reply Guy",
+      "posts": 43,
+      "example": false
+    },
+    "sasobadovinac": {
+      "name": "saso badovinac",
+      "persona": "The Curator",
+      "posts": 73,
+      "example": false
+    },
+    "modoxtenxxx": {
+      "name": "Modox",
+      "persona": "The Reply Guy",
+      "posts": 28,
+      "example": false
+    },
+    "leonard78977943": {
+      "name": "Leo R",
+      "persona": "The All-Rounder",
+      "posts": 5,
+      "example": false
+    },
+    "joseph16z": {
+      "name": "joe",
+      "persona": "The Curator",
+      "posts": 216,
+      "example": false
+    },
+    "mikemiller929": {
+      "name": "Michael Miller",
+      "persona": "The Curator",
+      "posts": 7,
+      "example": false
+    },
+    "marcinzurek11": {
+      "name": "Marcin Żurek",
+      "persona": "The Reply Guy",
+      "posts": 54,
+      "example": false
+    },
+    "1337_isa": {
+      "name": "Chris ISA",
+      "persona": "The Curator",
+      "posts": 284,
+      "example": false
+    },
+    "tomdarmonn": {
+      "name": "Tom Darmon",
+      "persona": "The All-Rounder",
+      "posts": 14,
+      "example": false
+    },
+    "kwekuannansaah": {
+      "name": "Emmanuel Saah",
+      "persona": "The Reply Guy",
+      "posts": 187,
+      "example": false
+    },
+    "fitter2346": {
+      "name": "malli",
+      "persona": "The Curator",
+      "posts": 85,
+      "example": false
+    },
+    "ahmedmelhady7": {
+      "name": "Ahmed Elhady",
+      "persona": "The All-Rounder",
+      "posts": 125,
+      "example": false
+    },
+    "brinetechavez": {
+      "name": "Brinete",
+      "persona": "The Curator",
+      "posts": 114,
+      "example": false
+    },
+    "anandnew38": {
+      "name": "adddddd",
+      "persona": "The Reply Guy",
+      "posts": 8,
+      "example": false
+    },
+    "salibaiste": {
+      "name": "R",
+      "persona": "The Curator",
+      "posts": 24,
+      "example": false
+    },
+    "intherejeet": {
+      "name": "inder",
+      "persona": "The Reply Guy",
+      "posts": 22,
+      "example": false
+    },
+    "imahboob_a": {
+      "name": "Mehboob",
+      "persona": "The Reply Guy",
+      "posts": 306,
+      "example": false
+    },
+    "rk_no_memo": {
+      "name": "rk",
+      "persona": "The Curator",
+      "posts": 4,
+      "example": false
+    },
+    "kristileilani": {
+      "name": "Kristi Hines",
+      "persona": "The All-Rounder",
+      "posts": 19,
+      "example": false
+    },
+    "manuarii": {
+      "name": "Manuarii",
+      "persona": "The All-Rounder",
+      "posts": 536,
+      "example": false
+    },
+    "nicfiore10": {
+      "name": "Nic Fiore",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "skhobahi": {
+      "name": "Shahin",
+      "persona": "The Commentator",
+      "posts": 6,
+      "example": false
+    },
+    "rdl340908": {
+      "name": "⚡️",
+      "persona": "The Curator",
+      "posts": 1,
+      "example": false
+    },
+    "0d572e022": {
+      "name": "a1b18c3b-3b59-41c9-be5b-799e546986a3",
+      "persona": "The Reply Guy",
+      "posts": 39,
+      "example": false
+    },
+    "neuron_rk": {
+      "name": "沈俊宇",
+      "persona": "The Curator",
+      "posts": 1,
+      "example": false
+    },
+    "adaptiondigital": {
+      "name": "Digital Adaption ⭕️",
+      "persona": "The Reply Guy",
+      "posts": 112,
+      "example": false
+    },
+    "estontt": {
+      "name": "Eduardo T",
+      "persona": "The Reply Guy",
+      "posts": 71,
+      "example": false
+    },
+    "fumpt": {
+      "name": "Andrew Goodall",
+      "persona": "The All-Rounder",
+      "posts": 11,
+      "example": false
+    },
+    "edwardschults": {
+      "name": "Edward Schults",
+      "persona": "The Reply Guy",
+      "posts": 4,
+      "example": false
+    },
+    "awhacking": {
+      "name": "AW~hacking",
+      "persona": "The Reply Guy",
+      "posts": 65,
+      "example": false
+    },
+    "tomasgilet": {
+      "name": "Tomás Gil",
+      "persona": "The Curator",
+      "posts": 5,
+      "example": false
+    },
+    "joshuavounatsos": {
+      "name": "Joshua Vounatsos",
+      "persona": "The Curator",
+      "posts": 16,
+      "example": false
+    },
+    "ted_engineer": {
+      "name": "Ted - 🥖/acc",
+      "persona": "The All-Rounder",
+      "posts": 179,
+      "example": false
+    },
+    "s4das4s": {
+      "name": "Subhajit Das",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "dylan_hoffman1": {
+      "name": "Dylan Hoffman",
+      "persona": "The Curator",
+      "posts": 31,
+      "example": false
+    },
+    "hosmeraaron": {
+      "name": "Aaron Hosmer",
+      "persona": "The Commentator",
+      "posts": 359,
+      "example": false
+    },
+    "cbarkinozer": {
+      "name": "Barkın Özer",
+      "persona": "The Broadcaster",
+      "posts": 123,
+      "example": false
+    },
+    "johnpaulhenryx": {
+      "name": "John Paul Henry",
+      "persona": "The All-Rounder",
+      "posts": 40,
+      "example": false
+    },
+    "coda_doc": {
+      "name": "LvK",
+      "persona": "The All-Rounder",
+      "posts": 162,
+      "example": false
+    },
+    "edforthefriends": {
+      "name": "EdxG",
+      "persona": "The All-Rounder",
+      "posts": 35,
+      "example": false
+    },
+    "sreenavj": {
+      "name": "Sreenav",
+      "persona": "The Curator",
+      "posts": 6,
+      "example": false
+    },
+    "katbu00": {
+      "name": "Katerina 🌞",
+      "persona": "The All-Rounder",
+      "posts": 25,
+      "example": false
+    },
+    "lunarcommand": {
+      "name": "lunarcommand.eth",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "b673286": {
+      "name": "Ill B",
+      "persona": "The Curator",
+      "posts": 124,
+      "example": false
+    },
+    "adams_d78494": {
+      "name": "D-Adams",
+      "persona": "The Broadcaster",
+      "posts": 4,
+      "example": false
+    },
+    "alexrom1000": {
+      "name": "alexrom1000",
+      "persona": "The Curator",
+      "posts": 18,
+      "example": false
+    },
+    "kurtisthompson": {
+      "name": "SKEET",
+      "persona": "The Reply Guy",
+      "posts": 71,
+      "example": false
+    },
+    "bobr_eats": {
+      "name": "Bóbr Eats",
+      "persona": "The Reply Guy",
+      "posts": 16,
+      "example": false
+    },
+    "theophile_wall": {
+      "name": "twaz",
+      "persona": "The Reply Guy",
+      "posts": 11,
+      "example": false
+    },
+    "hashcortex": {
+      "name": "Seeker 🦭/acc",
+      "persona": "The Reply Guy",
+      "posts": 4,
+      "example": false
+    },
+    "lybberty": {
+      "name": "Jake from stake-farm.sol",
+      "persona": "The All-Rounder",
+      "posts": 106,
+      "example": false
+    },
+    "zaahski": {
+      "name": "Zaah",
+      "persona": "The All-Rounder",
+      "posts": 88,
+      "example": false
+    },
+    "0xsadri": {
+      "name": "Sadri",
+      "persona": "The All-Rounder",
+      "posts": 111,
+      "example": false
+    },
+    "8caseforexile": {
+      "name": "Vuclea",
+      "persona": "The Reply Guy",
+      "posts": 35,
+      "example": false
+    },
+    "lawz584899": {
+      "name": "Lawz",
+      "persona": "The Curator",
+      "posts": 1103,
+      "example": false
+    },
+    "hungquedan24060": {
+      "name": "Alex Dang",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "paul3two": {
+      "name": "Paul",
+      "persona": "The Curator",
+      "posts": 15,
+      "example": false
+    },
+    "duboa8": {
+      "name": "Dubôa🇪🇺🇵🇸",
+      "persona": "The Reply Guy",
+      "posts": 166,
+      "example": false
+    },
+    "zack_technology": {
+      "name": "Zack Technology LLC",
+      "persona": "The Curator",
+      "posts": 959,
+      "example": false
+    },
+    "yashsuman69": {
+      "name": "yash suman",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "yinondata": {
+      "name": "yinondata",
+      "persona": "The Reply Guy",
+      "posts": 2,
+      "example": false
+    },
+    "visitingcitizen": {
+      "name": "Visiting Citizen 🇪🇺",
+      "persona": "The Reply Guy",
+      "posts": 68,
+      "example": false
+    },
+    "nemezzit": {
+      "name": "Nemesis",
+      "persona": "The Curator",
+      "posts": 71,
+      "example": false
+    },
+    "hx0dxs": {
+      "name": "zoe",
+      "persona": "The All-Rounder",
+      "posts": 273,
+      "example": false
+    },
+    "bloatedcontext": {
+      "name": "Bloated Context",
+      "persona": "The Reply Guy",
+      "posts": 2,
+      "example": false
+    },
+    "yumeng77101": {
+      "name": "于萌",
+      "persona": "The Reply Guy",
+      "posts": 4,
+      "example": false
+    },
+    "abhi_k_kannan": {
+      "name": "Abhilash K",
+      "persona": "The Reply Guy",
+      "posts": 21,
+      "example": false
+    },
+    "mrczech89": {
+      "name": "Mr Czech",
+      "persona": "The Reply Guy",
+      "posts": 18,
+      "example": false
+    },
+    "linnington": {
+      "name": "poohbey",
+      "persona": "The All-Rounder",
+      "posts": 89,
+      "example": false
+    },
+    "stephanie__yu": {
+      "name": "Stéphanie",
+      "persona": "The All-Rounder",
+      "posts": 84,
+      "example": false
+    },
+    "kingcapy154": {
+      "name": "Chady On Solana",
+      "persona": "The All-Rounder",
+      "posts": 87,
+      "example": false
+    },
+    "browsingczen": {
+      "name": "Browsingczen",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "aklungness99": {
+      "name": "Andrew Klungness",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "notanikdey": {
+      "name": "Anik Dey",
+      "persona": "The Reply Guy",
+      "posts": 78,
+      "example": false
+    },
+    "qureshiwala404": {
+      "name": "GABBA",
+      "persona": "The All-Rounder",
+      "posts": 35,
+      "example": false
+    },
+    "airooo100": {
+      "name": "airooo",
+      "persona": "The Curator",
+      "posts": 266,
+      "example": false
+    },
+    "nymmelsol": {
+      "name": "lemmyn",
+      "persona": "The Reply Guy",
+      "posts": 30,
+      "example": false
+    },
+    "0xechodev": {
+      "name": "0xEcho",
+      "persona": "The All-Rounder",
+      "posts": 154,
+      "example": false
+    },
+    "herefromfuture": {
+      "name": "MatrixSurfing",
+      "persona": "The Reply Guy",
+      "posts": 485,
+      "example": false
+    },
+    "0xjlab": {
+      "name": "ichiban",
+      "persona": "The Reply Guy",
+      "posts": 274,
+      "example": false
+    },
+    "31rudolff": {
+      "name": "31rudolf",
+      "persona": "The Curator",
+      "posts": 2,
+      "example": false
+    },
+    "tmhdsn": {
+      "name": "Tim Hudson",
+      "persona": "The Curator",
+      "posts": 15,
+      "example": false
+    },
+    "thecenturion88": {
+      "name": "Wakizashi",
+      "persona": "The Reply Guy",
+      "posts": 36,
+      "example": false
+    },
+    "sawyerchaing": {
+      "name": "SawyerG",
+      "persona": "The Reply Guy",
+      "posts": 8,
+      "example": false
+    },
+    "ssomesh7689": {
+      "name": "Somesh",
+      "persona": "The Curator",
+      "posts": 213,
+      "example": false
+    },
+    "nana1037395": {
+      "name": "Nana",
+      "persona": "The Broadcaster",
+      "posts": 1,
+      "example": false
+    },
+    "mikeglez630": {
+      "name": "Mike Glez",
+      "persona": "The Curator",
+      "posts": 1,
+      "example": false
+    },
+    "jump_in_ai": {
+      "name": "JumpinAI",
+      "persona": "The Curator",
+      "posts": 204,
+      "example": false
+    },
+    "perdemochico": {
+      "name": "Chico Bala",
+      "persona": "The Reply Guy",
+      "posts": 28,
+      "example": false
+    },
+    "zycxfyh": {
+      "name": "zycxfyh",
+      "persona": "The Reply Guy",
+      "posts": 18,
+      "example": false
+    },
+    "ababuhassan97": {
+      "name": "Abdullah Abu-Hassan",
+      "persona": "The Reply Guy",
+      "posts": 35,
+      "example": false
+    },
+    "lightyears1988": {
+      "name": "Light Years",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "stephieblisss25": {
+      "name": "Babe",
+      "persona": "The Broadcaster",
+      "posts": 9,
+      "example": false
+    },
+    "maxxully1": {
+      "name": "maxxully",
+      "persona": "The All-Rounder",
+      "posts": 26,
+      "example": false
+    },
+    "thebullhat": {
+      "name": "BULLHAT - The Bull Market Symbol 🐂🎩",
+      "persona": "The All-Rounder",
+      "posts": 12,
+      "example": false
+    },
+    "rickysmg": {
+      "name": "Dude 🇺🇸",
+      "persona": "The Reply Guy",
+      "posts": 50,
+      "example": false
+    },
+    "tdm4141": {
+      "name": "Tyler Does Maps",
+      "persona": "The Reply Guy",
+      "posts": 77,
+      "example": false
+    },
+    "mikezisser": {
+      "name": "Mike Zisser",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "ghostworklabs": {
+      "name": "ghostworklabs",
+      "persona": "The All-Rounder",
+      "posts": 45,
+      "example": false
+    },
+    "roxhallhq": {
+      "name": "ROXHALL",
+      "persona": "The All-Rounder",
+      "posts": 139,
+      "example": false
+    },
+    "anunirva777": {
+      "name": "Anunirva",
+      "persona": "The Reply Guy",
+      "posts": 285,
+      "example": false
+    },
+    "akconsultgrp": {
+      "name": "Alaska Consulting Group",
+      "persona": "The All-Rounder",
+      "posts": 92,
+      "example": false
+    },
+    "laxman2221": {
+      "name": "PH",
+      "persona": "The Curator",
+      "posts": 1198,
+      "example": false
+    },
+    "mikebianha": {
+      "name": "EasySI",
+      "persona": "The Reply Guy",
+      "posts": 2,
+      "example": false
+    },
+    "topeaiku": {
+      "name": "Baba",
+      "persona": "The All-Rounder",
+      "posts": 53,
+      "example": false
+    },
+    "sharqwy": {
+      "name": "Sharq Wy",
+      "persona": "The Reply Guy",
+      "posts": 314,
+      "example": false
+    },
+    "ainzyapi": {
+      "name": "Ainzy",
+      "persona": "The Broadcaster",
+      "posts": 1,
+      "example": false
+    },
+    "atoula02": {
+      "name": "Mahdi Atallah",
+      "persona": "The Reply Guy",
+      "posts": 5,
+      "example": false
+    },
+    "andreascleve": {
+      "name": "andreas cleve",
+      "persona": "The Reply Guy",
+      "posts": 12,
+      "example": false
+    },
+    "sappleba": {
+      "name": "Sam Applebaum",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "shameer_123": {
+      "name": "sb",
+      "persona": "The Curator",
+      "posts": 4,
+      "example": false
+    },
+    "darxx830": {
+      "name": "Dylan Harkins",
+      "persona": "The Curator",
+      "posts": 445,
+      "example": false
+    },
+    "kaischroeder": {
+      "name": "Kai Schröder",
+      "persona": "The Reply Guy",
+      "posts": 7,
+      "example": false
+    },
+    "carlospaulojr": {
+      "name": "Carlos Paulo Jr",
+      "persona": "The All-Rounder",
+      "posts": 26,
+      "example": false
+    },
+    "maruthid": {
+      "name": "maruthi d",
+      "persona": "The Curator",
+      "posts": 100,
+      "example": false
+    },
+    "edhesse79": {
+      "name": "Ed Hesse",
+      "persona": "The Curator",
+      "posts": 14,
+      "example": false
+    },
+    "jamesharrisoniv": {
+      "name": "Jimmy Harrison",
+      "persona": "The Reply Guy",
+      "posts": 100,
+      "example": false
+    },
+    "mistergusto": {
+      "name": "Folabi",
+      "persona": "The Curator",
+      "posts": 2,
+      "example": false
+    },
+    "tu7uruu": {
+      "name": "steven",
+      "persona": "The All-Rounder",
+      "posts": 377,
+      "example": false
+    },
+    "karimdream": {
+      "name": "Karim Mrouj",
+      "persona": "The Curator",
+      "posts": 6,
+      "example": false
+    },
+    "jakeflohr": {
+      "name": "Jake Flohr",
+      "persona": "The All-Rounder",
+      "posts": 21,
+      "example": false
+    },
+    "superoo7": {
+      "name": "superoo7",
+      "persona": "The All-Rounder",
+      "posts": 195,
+      "example": false
+    },
+    "tanmayshishodia": {
+      "name": "tanmay",
+      "persona": "The Commentator",
+      "posts": 15,
+      "example": false
+    },
+    "curtispykeftw": {
+      "name": "CurtisPyke",
+      "persona": "The Broadcaster",
+      "posts": 248,
+      "example": false
+    },
+    "kdodson11": {
+      "name": "@K̵͓͔̪̫͌D◎ds◎n11 {GODS}🧬",
+      "persona": "The Reply Guy",
+      "posts": 469,
+      "example": false
+    },
+    "rbarbadillo": {
+      "name": "Raquel Barbadillo",
+      "persona": "The All-Rounder",
+      "posts": 331,
+      "example": false
+    },
+    "basilla0": {
+      "name": "Basilla",
+      "persona": "The All-Rounder",
+      "posts": 427,
+      "example": false
+    },
+    "chrisvroom": {
+      "name": "Chris Vroom",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "fahrikh": {
+      "name": "Fahrikh",
+      "persona": "The Reply Guy",
+      "posts": 61,
+      "example": false
+    },
+    "madrilenos11": {
+      "name": "Gautam",
+      "persona": "The Broadcaster",
+      "posts": 2,
+      "example": false
+    },
+    "ghanimhableel": {
+      "name": "غانم حبليل",
+      "persona": "The Curator",
+      "posts": 42,
+      "example": false
+    },
+    "zetabytelab": {
+      "name": "Zetabyte",
+      "persona": "The Curator",
+      "posts": 2,
+      "example": false
+    },
+    "aivovaske": {
+      "name": "aivovaske",
+      "persona": "The Reply Guy",
+      "posts": 3,
+      "example": false
+    },
+    "toomaime": {
+      "name": "Tobi Hikari",
+      "persona": "The Reply Guy",
+      "posts": 954,
+      "example": false
+    },
+    "jofnilsen": {
+      "name": "Jørn F. Nilsen",
+      "persona": "The Reply Guy",
+      "posts": 402,
+      "example": false
+    },
+    "michaelnerby": {
+      "name": "Michael Nerby",
+      "persona": "The Reply Guy",
+      "posts": 192,
+      "example": false
+    },
+    "tokenomacs": {
+      "name": "Tokenomacs",
+      "persona": "The Curator",
+      "posts": 110,
+      "example": false
+    },
+    "alexeyeryshev": {
+      "name": "Alexey",
+      "persona": "The All-Rounder",
+      "posts": 172,
+      "example": false
+    },
+    "bobmichaelperez": {
+      "name": "Bob Perez",
+      "persona": "The Reply Guy",
+      "posts": 10,
+      "example": false
+    },
+    "mo_pip": {
+      "name": "MP",
+      "persona": "The Reply Guy",
+      "posts": 187,
+      "example": false
+    },
+    "1litbean": {
+      "name": "litcrypto",
+      "persona": "The Curator",
+      "posts": 45,
+      "example": false
+    },
+    "nelsondrew": {
+      "name": "Hazel",
+      "persona": "The All-Rounder",
+      "posts": 8,
+      "example": false
+    },
+    "debnathb": {
+      "name": "Nobody",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "ralc77rc": {
+      "name": "Rui Cardoso",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "akshayraj_v0": {
+      "name": "Akshay | Ghostmotion",
+      "persona": "The Curator",
+      "posts": 52,
+      "example": false
+    },
+    "avellicn2100": {
+      "name": "張議潮🍊",
+      "persona": "The Curator",
+      "posts": 226,
+      "example": false
+    },
+    "matejkripner": {
+      "name": "Matěj Kripner",
+      "persona": "The All-Rounder",
+      "posts": 49,
+      "example": false
+    },
+    "henrick_gabriel": {
+      "name": "Gabriel henrick",
+      "persona": "The Reply Guy",
+      "posts": 24,
+      "example": false
+    },
+    "dialectmaterial": {
+      "name": "Dima",
+      "persona": "The Reply Guy",
+      "posts": 58,
+      "example": false
+    },
+    "renilzac": {
+      "name": "Renil Zachariah",
+      "persona": "The Commentator",
+      "posts": 359,
+      "example": false
+    },
+    "el_luisito93": {
+      "name": "Luis Gamez",
+      "persona": "The Reply Guy",
+      "posts": 30,
+      "example": false
+    },
+    "arnaudpn": {
+      "name": "arnaud",
+      "persona": "The Curator",
+      "posts": 132,
+      "example": false
+    },
+    "thedreamstartup": {
+      "name": "Priyank",
+      "persona": "The Curator",
+      "posts": 260,
+      "example": false
+    },
+    "theignatenko": {
+      "name": "Dennis Ignatenko",
+      "persona": "The Reply Guy",
+      "posts": 4,
+      "example": false
+    },
+    "karolina_horvat": {
+      "name": "kh",
+      "persona": "The Curator",
+      "posts": 2,
+      "example": false
+    },
+    "guguiomar": {
+      "name": "Gustavo Guiomar",
+      "persona": "The All-Rounder",
+      "posts": 216,
+      "example": false
+    },
+    "joeldc92": {
+      "name": "Joeldc.eth",
+      "persona": "The Reply Guy",
+      "posts": 5,
+      "example": false
+    },
+    "scalawilliam": {
+      "name": "ScalaWilliam!",
+      "persona": "The All-Rounder",
+      "posts": 532,
+      "example": false
+    },
+    "tkxldn": {
+      "name": "Than Khine",
+      "persona": "The Reply Guy",
+      "posts": 103,
+      "example": false
+    },
+    "suhasnithyanand": {
+      "name": "Suhas Nithyanandappa",
+      "persona": "The Curator",
+      "posts": 134,
+      "example": false
+    },
+    "damienlicata": {
+      "name": "Damien Licata Caruso",
+      "persona": "The Broadcaster",
+      "posts": 295,
+      "example": false
+    },
+    "chrisskeltonuk": {
+      "name": "Chris Skelton",
+      "persona": "The Reply Guy",
+      "posts": 34,
+      "example": false
+    },
+    "erayerdogn": {
+      "name": "Eray Erdoğan",
+      "persona": "The Reply Guy",
+      "posts": 26,
+      "example": false
+    },
+    "athulmul": {
+      "name": "Athul Muralidhar",
+      "persona": "The Curator",
+      "posts": 108,
+      "example": false
+    },
+    "itamartal": {
+      "name": "Itamar Tal",
+      "persona": "The Curator",
+      "posts": 84,
+      "example": false
+    },
+    "kamiljanda": {
+      "name": "Kamil Janda 🇵🇱",
+      "persona": "The Reply Guy",
+      "posts": 778,
+      "example": false
+    },
+    "jtjacobsen": {
+      "name": "Joachim Jacobsen",
+      "persona": "The Reply Guy",
+      "posts": 7,
+      "example": false
+    },
+    "richpeniche": {
+      "name": "Rich Peniche",
+      "persona": "The All-Rounder",
+      "posts": 207,
+      "example": false
+    },
+    "derek_mcabee": {
+      "name": "Derek McAbee",
+      "persona": "The Curator",
+      "posts": 172,
+      "example": false
+    },
+    "pedrocordido": {
+      "name": "Pedro Cordido",
+      "persona": "The Reply Guy",
+      "posts": 197,
+      "example": false
+    },
+    "jasonfielding": {
+      "name": "Jason Fielding",
+      "persona": "The Reply Guy",
+      "posts": 300,
+      "example": false
+    },
+    "loirosar": {
+      "name": "Loiro⚡",
+      "persona": "The Reply Guy",
+      "posts": 61,
+      "example": false
+    },
+    "tonio26": {
+      "name": "tonio",
+      "persona": "The Curator",
+      "posts": 35,
+      "example": false
+    },
+    "joselopino": {
+      "name": "José Pino",
+      "persona": "The Broadcaster",
+      "posts": 1,
+      "example": false
+    },
+    "ismajc": {
+      "name": "Ismaël Joffroy Chandoutis",
+      "persona": "The Reply Guy",
+      "posts": 471,
+      "example": false
+    },
+    "bloomnl": {
+      "name": "Bloom",
+      "persona": "The Curator",
+      "posts": 6,
+      "example": false
+    },
+    "mcgintysean": {
+      "name": "Sean",
+      "persona": "The Curator",
+      "posts": 35,
+      "example": false
+    },
+    "adammackdavies": {
+      "name": "Adam Davies🔰",
+      "persona": "The Reply Guy",
+      "posts": 529,
+      "example": false
+    },
+    "ryanesplin": {
+      "name": "Ryan Esplin",
+      "persona": "The Curator",
+      "posts": 1,
+      "example": false
+    },
+    "jahskillen": {
+      "name": "James Skillen",
+      "persona": "The Reply Guy",
+      "posts": 448,
+      "example": false
+    },
+    "jagadrub": {
+      "name": "jagadrub",
+      "persona": "The Reply Guy",
+      "posts": 4,
+      "example": false
+    },
+    "devochka03": {
+      "name": "Dia_Doc",
+      "persona": "The Reply Guy",
+      "posts": 2,
+      "example": false
+    },
+    "jtf195": {
+      "name": "JTF195",
+      "persona": "The Curator",
+      "posts": 17,
+      "example": false
+    },
+    "siofenutiateli": {
+      "name": "Arthur - DxO Labs",
+      "persona": "The Curator",
+      "posts": 42,
+      "example": false
+    },
+    "pa1tirumani": {
+      "name": "Pavan Tirumani",
+      "persona": "The All-Rounder",
+      "posts": 107,
+      "example": false
+    },
+    "genadyo": {
+      "name": "Genady Okrain",
+      "persona": "The Curator",
+      "posts": 57,
+      "example": false
+    },
+    "aramhamawandy": {
+      "name": "Aram Hamawandy",
+      "persona": "The Reply Guy",
+      "posts": 522,
+      "example": false
+    },
+    "alanjefferson__": {
+      "name": "Alan Jefferson",
+      "persona": "The Reply Guy",
+      "posts": 38,
+      "example": false
+    },
+    "kritejaa": {
+      "name": "Krishna",
+      "persona": "The Curator",
+      "posts": 249,
+      "example": false
+    },
+    "puneet1409": {
+      "name": "Puneet Agarwal",
+      "persona": "The Reply Guy",
+      "posts": 38,
+      "example": false
+    },
+    "jwvanderleelie": {
+      "name": "Johnny van der Leelie",
+      "persona": "The All-Rounder",
+      "posts": 62,
+      "example": false
+    },
+    "thylnheo": {
+      "name": "ThyL",
+      "persona": "The Curator",
+      "posts": 30,
+      "example": false
+    },
+    "mst_sir": {
+      "name": "卡尔乔",
+      "persona": "The Broadcaster",
+      "posts": 69,
+      "example": false
+    },
+    "priyaphadtare": {
+      "name": "Priya Phadtare",
+      "persona": "The All-Rounder",
+      "posts": 187,
+      "example": false
+    },
+    "oopsimroot": {
+      "name": "Oops.I’m.Root",
+      "persona": "The Curator",
+      "posts": 64,
+      "example": false
+    },
+    "jduponchelle": {
+      "name": "Julien Duponchelle 🇺🇦",
+      "persona": "The Reply Guy",
+      "posts": 5,
+      "example": false
+    },
+    "ed_vey": {
+      "name": "Ed Vey",
+      "persona": "The Reply Guy",
+      "posts": 2,
+      "example": false
+    },
+    "jimmybonkers_": {
+      "name": "JimmyBonkers",
+      "persona": "The Reply Guy",
+      "posts": 710,
+      "example": false
+    },
+    "joshy_wow": {
+      "name": "Joshua",
+      "persona": "The Curator",
+      "posts": 4,
+      "example": false
+    },
+    "fusion_arena": {
+      "name": "FusionArena",
+      "persona": "The Reply Guy",
+      "posts": 40,
+      "example": false
+    },
+    "hieesu_lee": {
+      "name": "HL",
+      "persona": "The Reply Guy",
+      "posts": 16,
+      "example": false
+    },
+    "dhingrayash001": {
+      "name": "Yash Dhingra",
+      "persona": "The Reply Guy",
+      "posts": 11,
+      "example": false
+    },
+    "sats_08": {
+      "name": "Gaurav",
+      "persona": "The Curator",
+      "posts": 1,
+      "example": false
+    },
+    "lucasponn": {
+      "name": "Lucas Pontes",
+      "persona": "The Broadcaster",
+      "posts": 1,
+      "example": false
+    },
+    "mallegin": {
+      "name": "paperboy",
+      "persona": "The Commentator",
+      "posts": 51,
+      "example": false
+    },
+    "tristankalos": {
+      "name": "Tristan Kalos",
+      "persona": "The Commentator",
+      "posts": 6,
+      "example": false
+    },
+    "gabormeresz": {
+      "name": "Gabor Meresz",
+      "persona": "The Reply Guy",
+      "posts": 1,
+      "example": false
+    },
+    "keendisregard": {
+      "name": "Evan Driscoll",
+      "persona": "The All-Rounder",
+      "posts": 221,
+      "example": false
+    },
+    "scottgoss91": {
+      "name": "Scott Goss",
+      "persona": "The Curator",
+      "posts": 26,
+      "example": false
+    },
+    "thesbinnee": {
+      "name": "Seongbin Lim",
+      "persona": "The Reply Guy",
+      "posts": 44,
+      "example": false
+    }
+  }
+}

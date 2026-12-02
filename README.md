@@ -1,6 +1,12 @@
 # Personal Mistral Workflows (monorepo)
 
-Monorepo for my personal [Mistral Workflows](https://docs.mistral.ai/studio/workflows/quickstarts/your-first-workflow) projects. Each workflow is a self-contained package under `workflows/<name>/` with its worker app, examples, Vibe skill, and README. Shared deployment assets and env config live at the repo root.
+Monorepo for my personal [Mistral Workflows](https://docs.mistral.ai/studio/workflows/quickstarts/your-first-workflow) projects. Each workflow is a self-contained package under `workflows/<name>/` with its worker app, examples, Vibe skill, and README. Shared deployment assets and env config live at the repo root. Projects that are not workflows live next to that layout and keep their own deploy path.
+
+## Sites
+
+| Package | Deployment | Description |
+| --- | --- | --- |
+| [sites/x-wrapped](sites/x-wrapped/README.md) | Cloudflare Worker `x-wrapped-drake` at [wrapped.draket.xyz](https://wrapped.draket.xyz) | 2026 wrapped for the followers of @ThomsenDrake. GitHub Actions builds and deploys it. This is not a Mistral workflow. |
 
 ## Workflows
 

@@ -11,7 +11,7 @@ The `cn-astroturf-mapper-worker` deployment runs three workflows:
 
 - `cn-astroturf-mapper` — audit the given handles (what users usually want)
 - `cn-index-ingest` — build the daily index of X's public Community Notes dataset (normally scheduled)
-- `cn-astroturf-watch` — re-audit a watchlist, compare with the previous run, post an alert (normally scheduled)
+- `cn-astroturf-watch` — re-audit a watchlist, compare with the last delivered alert, post an alert (normally scheduled)
 
 **Privacy guardrail:** the workflows analyze X's *public* Community Notes dataset and report
 coordination clusters of **pseudonymous participant IDs only**. Never map those IDs to X
@@ -94,7 +94,9 @@ Summarize for the user from `result`:
 - `llm_assessment`: per-handle verdict and evidence; each evidence item cites finding IDs.
   Mention `citation_check.dropped` if claims were dropped.
 - `warnings` (index age, unavailable tables, unresolved handles) and `index.snapshot_key`.
-- `report_markdown` for the full report.
+- `report_markdown` for the full report (rendered from the complete findings). `findings` is a
+  trimmed preview; the complete findings are in storage, referenced by `full_findings` (key and
+  sha256). If the user needs every cluster member or ID, point them to `full_findings`.
 - Always end with `result.disclaimer`.
 
 ## Watchlist and daily index
@@ -103,9 +105,12 @@ When the user wants ongoing monitoring:
 
 - `cn-astroturf-watch` input: `{"watchlist": ["h1", "h2"], "params": {...any mapper fields...},
   "alert_min_severity": "medium", "alert_on_new_clusters": true}`. It posts to the
-  `CN_ALERT_WEBHOOK_URL` secret (Slack-compatible) on a handle's first audit, a severity increase,
-  or a new cluster at or above `alert_min_severity`.
-- Schedule `cn-index-ingest` (input `{}`) daily and `cn-astroturf-watch` an hour later, in Studio
+  `CN_ALERT_WEBHOOK_URL` secret (Slack-compatible) when a handle at or above `alert_min_severity`
+  was never alerted, rose above its last alerted severity, or has a new cluster. It compares with the
+  last alert actually delivered, so an alert that failed to send fires again next run. `alert.sent:
+  false` with `alerts` listed means they are still pending (for example the webhook secret is missing).
+- Schedule `cn-index-ingest` (input `{}`) daily and `cn-astroturf-watch` an hour later with overlap
+  policy Skip, in Studio
   (Workflows → Schedules) or via the schedules API. Confirm the schedule and watchlist with the user
   before creating it.
 

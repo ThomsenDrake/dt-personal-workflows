@@ -31,20 +31,23 @@ import mistralai.workflows as workflows
 from temporalio import workflow as temporal_workflow
 
 with temporal_workflow.unsafe.imports_passed_through():
-    from worker.cn import history, report
+    from worker.cn import report
     from worker.cn.grok_login import public_grok_auth
     from worker.cn.models import AstroturfMapperInput, GrokDeviceLoginInput, IndexIngestInput, WatchInput
     from worker.workflows.activities import (
         cn_analyze,
         cn_build_global_clusters,
         cn_commit_history,
+        cn_commit_watch,
         cn_finalize_index,
         cn_index_status,
         cn_ingest_table,
         cn_llm_assessment,
         cn_mirror_index,
+        cn_render_report,
         cn_resolve_targets,
         cn_send_alert,
+        cn_watch_alerts,
         grok_device_login_start,
         grok_device_login_wait,
     )
@@ -102,8 +105,13 @@ async def grok_login_if_needed(wf, p: AstroturfMapperInput) -> Optional[dict]:
     return auth
 
 
-async def run_audit(wf, p: AstroturfMapperInput, history_namespace: str = "adhoc") -> dict:
+async def run_audit(wf, p: AstroturfMapperInput, watch: Optional[WatchInput] = None) -> dict:
+    """The audit. Ad-hoc runs commit to the "adhoc" history after the assessment. Watch runs
+    compute the alerts owed (against the last delivered alert), deliver them, and only then record
+    the alert state and commit the run, so a failed delivery is retried on the next run."""
     run_id = workflows.get_execution_id() or "local"
+    namespace = "watch" if watch else "adhoc"
+    alert = None
     session = await workflows.get_sticky_worker_session()
     async with workflows.run_sticky_worker_session(session):
         grok_auth = await grok_login_if_needed(wf, p)
@@ -112,17 +120,29 @@ async def run_audit(wf, p: AstroturfMapperInput, history_namespace: str = "adhoc
         await cn_resolve_targets(p, run_id)
         wf.steps["resolve_targets"] = "done"
         wf.steps["analyze"] = "running"
-        res = await cn_analyze(p, snap["snapshot_key"], run_id, history_namespace)
+        res = await cn_analyze(p, snap["snapshot_key"], run_id, namespace)
         wf.steps["analyze"] = "done"
         wf.steps["assess"] = "running"
         assessment = None
         if res["findings"]["per_handle"]:
             assessment = await cn_llm_assessment(res["llm_input"], res["valid_ids"], res["scores"], p.model)
         wf.steps["assess"] = "done"
-        await cn_commit_history(run_id)
-    warnings = [w for w in [snap.get("warning")] if w] + res["warnings"]
-    report_md = report.render_markdown(res["targets"], res["findings"], assessment, p, res["data_sources"],
-                                       res["changes"], warnings)
+        warnings = [w for w in [snap.get("warning")] if w] + res["warnings"]
+        report_md = await cn_render_report(res["full_findings"], res["targets"], assessment, p, res["data_sources"],
+                                           res["changes"], warnings)
+        if watch is None:
+            await cn_commit_history(run_id)
+        else:
+            wf.steps["alert"] = "running"
+            owed = await cn_watch_alerts(run_id, watch.alert_min_severity, watch.alert_on_new_clusters)
+            lines = [a["line"] for a in owed]
+            alert = await cn_send_alert(lines) if lines else {"sent": False, "reason": "nothing to alert"}
+            delivered = [a["handle"] for a in owed] if alert.get("sent") else []
+            if lines and not alert.get("sent"):
+                warnings.append(f"{len(lines)} alert(s) not delivered ({alert.get('reason')}); they fire again next run")
+            await cn_commit_watch(run_id, delivered)
+            alert = {**alert, "alerts": owed, "delivered": delivered}
+            wf.steps["alert"] = "done"
     return {
         "workflow": "cn-astroturf-mapper",
         "params": p.model_dump(),
@@ -136,9 +156,11 @@ async def run_audit(wf, p: AstroturfMapperInput, history_namespace: str = "adhoc
         "severity_by_handle": {h: v["severity"] for h, v in res["findings"]["per_handle"].items()},
         "changes_since_last_run": res["changes"],
         "findings": res["findings"],
+        "full_findings": res["full_findings"],
         "llm_assessment": assessment,
         "report_markdown": report_md,
         "disclaimer": report.DISCLAIMER,
+        **({"alert": alert} if watch else {}),
     }
 
 
@@ -202,9 +224,10 @@ class CnIndexIngest:
     name="cn-astroturf-watch",
     workflow_display_name="CN Astroturf Watch",
     workflow_description=(
-        "Re-audits a watchlist of X handles with cn-astroturf-mapper's pipeline, compares each handle with its "
-        "previous run (severity change, new coordination clusters, new noted posts) and posts an alert to "
-        "CN_ALERT_WEBHOOK_URL. Schedule it daily after cn-index-ingest. Pseudonymous IDs only."
+        "Re-audits a watchlist of X handles with cn-astroturf-mapper's pipeline, compares each handle with the "
+        "last alert actually delivered (severity rise, new coordination clusters) and posts an alert to "
+        "CN_ALERT_WEBHOOK_URL; an undelivered alert fires again on the next run. Schedule it daily after "
+        "cn-index-ingest with overlap policy Skip. Pseudonymous IDs only."
     ),
     execution_timeout=timedelta(hours=12),
 )
@@ -221,10 +244,5 @@ class CnAstroturfWatch(workflows.InteractiveWorkflow):
     @workflows.workflow.entrypoint
     async def run(self, payload: WatchInput) -> dict:
         p = AstroturfMapperInput(**{**payload.params, "target_handles": payload.watchlist})
-        result = await run_audit(self, p, history_namespace="watch")
-        lines = history.alerts_for(result["findings"], result["changes_since_last_run"],
-                                   payload.alert_min_severity, payload.alert_on_new_clusters)
-        self.steps["alert"] = "running"
-        alert = await cn_send_alert(lines) if lines else {"sent": False, "reason": "nothing to alert"}
-        self.steps["alert"] = "done"
-        return {**result, "workflow": "cn-astroturf-watch", "alert": alert}
+        result = await run_audit(self, p, watch=payload)
+        return {**result, "workflow": "cn-astroturf-watch"}

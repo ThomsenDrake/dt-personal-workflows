@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from worker.cn import cndata
+from worker.cn import cndata, packing, store
 from worker.cn.models import CampaignAssessment
 from worker.workflows import activities
 from worker.workflows.cn_astroturf_mapper import CnAstroturfMapper, CnAstroturfWatch, CnIndexIngest
@@ -77,6 +77,7 @@ ACTIVITIES = [
     activities.cn_ingest_table, activities.cn_finalize_index, activities.cn_build_global_clusters,
     activities.cn_mirror_index, activities.cn_resolve_targets, activities.cn_analyze,
     activities.cn_llm_assessment, activities.cn_send_alert, activities.cn_commit_history,
+    activities.cn_watch_alerts, activities.cn_commit_watch, activities.cn_render_report,
 ]
 
 
@@ -103,15 +104,17 @@ def test_ingest_then_mapper_then_watch_end_to_end(env_setup):
     net, llm, truth = env_setup
 
     async def flow(client):
+        watch_input = {"watchlist": ["target0"], "params": {"null_permutations": 20}, "alert_min_severity": "medium"}
         ingest = await _exec(client, "cn-index-ingest", {})
-        watch = await _exec(client, "cn-astroturf-watch", {"watchlist": ["target0"], "params": {"null_permutations": 20},
-                                                          "alert_min_severity": "medium"})
+        os.environ.pop("CN_ALERT_WEBHOOK_URL")
+        undelivered = await _exec(client, "cn-astroturf-watch", watch_input)
+        os.environ["CN_ALERT_WEBHOOK_URL"] = HOOK_URL
         mapper = await _exec(client, "cn-astroturf-mapper", {"target_handles": ["@target0"], "null_permutations": 20})
-        rewatch = await _exec(client, "cn-astroturf-watch", {"watchlist": ["target0"], "params": {"null_permutations": 20},
-                                                            "alert_min_severity": "medium"})
-        return ingest, mapper, watch, rewatch
+        watch = await _exec(client, "cn-astroturf-watch", watch_input)
+        rewatch = await _exec(client, "cn-astroturf-watch", watch_input)
+        return ingest, mapper, undelivered, watch, rewatch
 
-    ingest, mapper, watch, rewatch = asyncio.run(_run(flow))
+    ingest, mapper, undelivered, watch, rewatch = asyncio.run(_run(flow))
 
     assert ingest["source"] == "built"
     assert ingest["manifest"]["rows"]["ratings"] > 0
@@ -133,13 +136,23 @@ def test_ingest_then_mapper_then_watch_end_to_end(env_setup):
     assert "Community Notes coordination map" in mapper["report_markdown"]
     assert "tweet_ids" not in mapper["targets"][0]
 
-    assert watch["changes_since_last_run"]["target0"]["first_run"] is True
-    assert watch["alert"]["sent"] is True
+    full = store.load_findings(mapper["full_findings"])
+    assert mapper["full_findings"]["sha256"] == packing.digest(full)
+    assert set(full["per_handle"]["target0"]["note_ids"]) >= set(mapper["findings"]["per_handle"]["target0"]["note_ids"])
+    assert "clusters" in full["per_handle"]["target0"] and "clusters" not in mapper["findings"]["per_handle"]["target0"]
+
+    assert undelivered["alert"]["sent"] is False and len(undelivered["alert"]["alerts"]) == 1
+    assert undelivered["alert"]["delivered"] == []
+    assert any("not delivered" in w for w in undelivered["warnings"])
+    assert undelivered["changes_since_last_run"]["target0"]["first_run"] is True
+    assert watch["changes_since_last_run"]["target0"]["first_run"] is False, "the undelivered run still moved the baseline"
+    assert watch["alert"]["sent"] is True, "the undelivered alert fires again"
+    assert watch["alert"]["delivered"] == ["target0"]
+    assert "first alert" in watch["alert"]["alerts"][0]["reasons"]
     assert len(net.alerts) == 1 and "@target0" in net.alerts[0]["text"]
     assert mapper["changes_since_last_run"]["target0"]["first_run"] is True, "ad-hoc runs keep their own history"
-    assert rewatch["changes_since_last_run"]["target0"]["first_run"] is False
     assert rewatch["changes_since_last_run"]["target0"]["new_clusters"] == []
-    assert rewatch["alert"]["sent"] is False
+    assert rewatch["alert"]["sent"] is False and rewatch["alert"]["alerts"] == []
     assert len(net.alerts) == 1
     ratings_gets = [u for m, u in net.requests if m == "GET" and "noteRatings" in u]
     assert len(ratings_gets) == 2, "the ratings shards are downloaded once, by the ingest run only"

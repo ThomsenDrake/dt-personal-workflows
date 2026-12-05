@@ -1,8 +1,8 @@
-"""New detectors, the viewpoint model, control calibration, citations, trimming and run history."""
+"""New detectors, the viewpoint model, control calibration, citations and trimming."""
 import random
 
 from worker.cn import detectors as d
-from worker.cn import history, report, scoring
+from worker.cn import report, scoring
 from worker.cn.analysis import analyze, known_finding_ids
 from worker.cn.evaluation import CampaignSpec, eval_params, synth_world
 from worker.cn.graph import similar_pairs
@@ -227,44 +227,6 @@ def test_trim_fits_a_large_result_into_the_payload_budget():
     assert report.result_size(t) <= report.RESULT_BUDGET_BYTES
     assert t["result_trim"]["within_budget"] is True
     assert t["per_handle"]["a"]["note_ids_count"] == 20000
-
-
-def test_history_diff_detects_new_clusters_and_severity_increase(tmp_path):
-    def findings(sev, members):
-        return {"per_handle": {"h": {"severity": sev, "coordination_score": 10.0, "notes_on_their_posts": 3,
-                                     "note_ids": ["n1"], "clusters": [{"cluster_id": "C-a"}]}},
-                "all_clusters": [{"cluster_id": "C-a", "member_participant_ids": members}], "vectors": {}}
-
-    first = history.record(findings("low", ["a", "b", "c"]), {"run_id": "1", "recorded_at": "2026-01-01T00:00:00"}, root=str(tmp_path))
-    assert first["h"]["first_run"] is True
-    same = history.record(findings("low", ["a", "b", "c"]), {"run_id": "2", "recorded_at": "2026-01-02T00:00:00"}, root=str(tmp_path))
-    assert same["h"]["new_clusters"] == [] and same["h"]["severity_change"] is None
-    worse = history.record(findings("high", ["x", "y", "z"]), {"run_id": "3", "recorded_at": "2026-01-03T00:00:00"}, root=str(tmp_path))
-    assert worse["h"]["new_clusters"] == ["C-a"]
-    assert worse["h"]["severity_increased"] is True
-    lines = history.alerts_for(findings("high", ["x"]), worse, "medium", True)
-    assert len(lines) == 1 and "@h" in lines[0] and "x" not in lines[0].split("clusters:")[0][:3]
-    assert history.alerts_for(findings("low", ["x"]), worse, "medium", True) == []
-
-
-def test_history_is_idempotent_per_run_and_namespaced(tmp_path):
-    def findings(sev, members):
-        return {"per_handle": {"h": {"severity": sev, "coordination_score": 10.0, "notes_on_their_posts": 3,
-                                     "note_ids": ["n1"], "clusters": [{"cluster_id": "C-a"}]}},
-                "all_clusters": [{"cluster_id": "C-a", "member_participant_ids": members}], "vectors": {}}
-
-    root = str(tmp_path)
-    history.record(findings("low", ["a", "b", "c"]), {"run_id": "1"}, root=root, namespace="watch")
-    meta = {"run_id": "2", "recorded_at": "2026-01-02T00:00:00"}
-    summaries, first_try = history.changes(findings("high", ["x", "y", "z"]), meta, root=root, namespace="watch")
-    assert history.commit(summaries, root=root, namespace="watch") == 1
-    _, retry = history.changes(findings("high", ["x", "y", "z"]), meta, root=root, namespace="watch")
-    assert retry == first_try and retry["h"]["severity_increased"] is True
-    assert history.commit(summaries, root=root, namespace="watch") == 0
-    assert history.load_latest("h", root, "watch")["run_id"] == "2"
-    assert history.load_latest("h", root, "adhoc") is None
-    _, adhoc = history.changes(findings("high", ["x", "y", "z"]), {"run_id": "3"}, root=root, namespace="adhoc")
-    assert adhoc["h"]["first_run"] is True
 
 
 def test_mapper_input_defaults():

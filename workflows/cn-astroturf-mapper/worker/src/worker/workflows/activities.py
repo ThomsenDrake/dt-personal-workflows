@@ -291,7 +291,7 @@ def _analyze_sync(p: AstroturfMapperInput, snapshot_key: str, run_id: str, histo
         used = (v.get("score") or {}).get("controls_used", 0)
         if v["notes_on_their_posts"] and (v.get("score") or {}).get("calibrated") and used < p.control_sets:
             warnings.append(f"@{h}: only {used} of {p.control_sets} matched control sets were available")
-    _write_json(os.path.join(adir, "findings.json"), findings)
+    full_ref = store.save_findings(run_id, findings)
     recorded_at = datetime.now(timezone.utc).isoformat()
     summaries, changes = history.changes(findings, {"run_id": run_id, "snapshot_key": snapshot_key,
                                                     "recorded_at": recorded_at}, namespace=history_namespace)
@@ -317,6 +317,7 @@ def _analyze_sync(p: AstroturfMapperInput, snapshot_key: str, run_id: str, histo
         report.omit_tweet_ids(targets, trim)
     return {
         "findings": trim,
+        "full_findings": full_ref,
         "targets": [{k: v for k, v in t.items() if k != "tweet_ids"} for t in targets],
         "changes": changes,
         "llm_input": compact,
@@ -335,12 +336,18 @@ async def cn_analyze(p: AstroturfMapperInput, snapshot_key: str, run_id: str, hi
     return await _blocking(_analyze_sync, p, snapshot_key, run_id, history_namespace, label="analyze")
 
 
-def _commit_history_sync(run_id: str) -> dict:
+def _pending_history(run_id: str) -> Optional[dict]:
     path = os.path.join(_artifact_dir(run_id), "history_pending.json")
     if not os.path.exists(path):
-        return {"written": 0, "reason": "no pending history for this run"}
+        return None
     with open(path) as f:
-        pending = json.load(f)
+        return json.load(f)
+
+
+def _commit_history_sync(run_id: str) -> dict:
+    pending = _pending_history(run_id)
+    if pending is None:
+        return {"written": 0, "reason": "no pending history for this run"}
     return {"written": history.commit(pending["summaries"], namespace=pending["namespace"]),
             "namespace": pending["namespace"]}
 
@@ -348,6 +355,49 @@ def _commit_history_sync(run_id: str) -> dict:
 @workflows.activity(start_to_close_timeout=timedelta(minutes=5), retry_policy_max_attempts=3, sticky_to_worker=True)
 async def cn_commit_history(run_id: str) -> dict:
     return await asyncio.to_thread(_commit_history_sync, run_id)
+
+
+def _watch_alerts_sync(run_id: str, min_severity: str, on_new_clusters: bool) -> list[dict]:
+    pending = _pending_history(run_id)
+    if pending is None:
+        return []
+    return history.pending_alerts(pending["summaries"], min_severity, on_new_clusters, namespace=pending["namespace"])
+
+
+@workflows.activity(start_to_close_timeout=timedelta(minutes=5), retry_policy_max_attempts=3, sticky_to_worker=True)
+async def cn_watch_alerts(run_id: str, min_severity: str, on_new_clusters: bool) -> list[dict]:
+    """The alerts this run owes, compared with what the last delivered alert covered."""
+    return await asyncio.to_thread(_watch_alerts_sync, run_id, min_severity, on_new_clusters)
+
+
+def _commit_watch_sync(run_id: str, delivered: list[str]) -> dict:
+    pending = _pending_history(run_id)
+    if pending is None:
+        return {"written": 0, "reason": "no pending history for this run"}
+    states = history.update_alert_state(pending["summaries"], delivered, namespace=pending["namespace"])
+    written = history.commit(pending["summaries"], namespace=pending["namespace"])
+    return {"written": written, "alert_states_written": states, "namespace": pending["namespace"]}
+
+
+@workflows.activity(start_to_close_timeout=timedelta(minutes=5), retry_policy_max_attempts=3, sticky_to_worker=True)
+async def cn_commit_watch(run_id: str, delivered: list[str]) -> dict:
+    """After delivery: record what was alerted, then commit the run as the new diff baseline."""
+    return await asyncio.to_thread(_commit_watch_sync, run_id, delivered)
+
+
+def _render_report_sync(full_ref: dict, targets: list, assessment: Optional[dict], p: AstroturfMapperInput,
+                        data_sources: dict, changes: dict, warnings: list) -> str:
+    findings = store.load_findings(full_ref)
+    if p.omit_tweet_ids_from_result:
+        report.omit_tweet_ids([dict(t) for t in targets], findings)
+    return report.render_markdown(targets, findings, assessment, p, data_sources, changes, warnings)
+
+
+@workflows.activity(start_to_close_timeout=timedelta(minutes=10), retry_policy_max_attempts=3, sticky_to_worker=True)
+async def cn_render_report(full_ref: dict, targets: list[dict], assessment: Optional[dict], p: AstroturfMapperInput,
+                           data_sources: dict, changes: dict, warnings: list[str]) -> str:
+    """Markdown report rendered from the full findings (not the trimmed preview)."""
+    return await asyncio.to_thread(_render_report_sync, full_ref, targets, assessment, p, data_sources, changes, warnings)
 
 
 @workflows.activity(start_to_close_timeout=timedelta(minutes=10), retry_policy_max_attempts=2)
@@ -379,6 +429,10 @@ async def cn_llm_assessment(compact: dict, valid_ids: list[str], scores: dict, m
     return best[0]
 
 
-@workflows.activity(start_to_close_timeout=timedelta(minutes=2), retry_policy_max_attempts=3)
+@workflows.activity(start_to_close_timeout=timedelta(minutes=2), retry_policy_max_attempts=40,
+                    retry_policy_backoff_coefficient=2.0)
 async def cn_send_alert(lines: list[str]) -> dict:
+    """Raises on a failed POST, so Temporal retries with backoff (capped at 100 s between attempts,
+    about an hour in total). If every attempt fails the watch run fails, nothing is marked
+    delivered, and the next run alerts again."""
     return await history.send_alert(lines)

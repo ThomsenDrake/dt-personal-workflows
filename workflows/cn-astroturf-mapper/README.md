@@ -185,3 +185,14 @@ workflows/cn-astroturf-mapper/
 - Storage: mount a volume at `CN_INDEX_DIR` (default `/data/cn-index` in the image; the ratings index needs several GB), or set `CN_BLOB_CONFIG_JSON` to a Workflows SDK `BlobStorageConfig` (for example `{"storage_provider": "gcs", "bucket_id": "...", "prefix": "cn-index"}`) and add the provider client to the image (`mistralai[workflow_payload_offloading_gcs]`, `_s3` or `_azure`).
 - Schedules (Studio → Workflows → Schedules, or `POST /v1/workflows/{id}/schedules`): `cn-index-ingest` daily; `cn-astroturf-watch` daily an hour later with your watchlist and overlap policy Skip.
 - Tuning: `CN_DUCKDB_MEMORY`, `CN_DUCKDB_THREADS`, `CN_BUCKETS`, `CN_DOWNLOAD_CONCURRENCY`, `CN_GLOBAL_CLUSTERS` and the `CN_GLOBAL_*` knobs (see `.env.example`).
+
+## Deploy (self-hosted worker, secrets from Bitwarden)
+
+A managed worker is too small for the index: one ingest was OOM-killed converting ratings shards, the snapshot-wide cluster build needs about 12 GB of RAM, and the built index takes about 13 GB of disk that a managed worker loses on every restart. Run the worker on a machine with at least 8 vCPU, 32 GB RAM and 100 GB of persistent disk instead.
+
+1. In Bitwarden Secrets Manager, create a project with two secrets whose keys are the env var names: `MISTRAL_API_KEY` (a workspace API key for the worker) and `X_MD_API_KEY`. Create a machine account with read access to that project only, and an access token for it.
+2. On the machine: clone the repository, `cd workflows/cn-astroturf-mapper/worker && uv sync --frozen --no-dev`, and install the [`bws` CLI](https://github.com/bitwarden/sdk-sm/releases) (check its sha256 against the release's checksum file).
+3. Write the access token to `/etc/cn-worker/bws-token` (directory mode 700, file mode 600).
+4. Start it: `BWS_PROJECT_ID=<project id> deploy/selfhosted/run-cn-astroturf-worker.sh`. `bws run` injects the project's secrets as env vars and removes the access token from the worker's environment. Defaults: deployment `cn-astroturf-mapper-vm`, `CN_INDEX_DIR=/data/cn-index`, `CN_DUCKDB_MEMORY=16GB`, `CN_DUCKDB_THREADS=4`, `X_MD_BASE_URL=https://xmd.drake-t.workers.dev`; override any of them in the environment.
+
+Stop the managed `cn-astroturf-mapper-worker` deployment while this one runs: two active deployments registering the same workflows make every execution need an explicit `deployment_name`. Revoke the machine-account token in Bitwarden to cut the worker off.

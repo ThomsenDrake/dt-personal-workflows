@@ -1,0 +1,34 @@
+name: cn-astroturf-mapper tests
+
+on:
+  pull_request:
+    paths:
+      - "workflows/cn-astroturf-mapper/**"
+      - "deploy/docker/Dockerfile.cn-astroturf-mapper"
+      - ".github/workflows/cn-astroturf-mapper-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "workflows/cn-astroturf-mapper/**"
+      - "deploy/docker/Dockerfile.cn-astroturf-mapper"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workflows/cn-astroturf-mapper/worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.16"
+      - name: Install from the lock file
+        run: uv sync --frozen --extra dev
+      - name: Worker imports and all workflows pass Temporal sandbox validation
+        run: uv run python -c "import worker.entrypoints.worker, worker.workflows.cn_astroturf_mapper"
+      - name: Tests (unit, index, evaluation gate, end-to-end on a local Temporal server)
+        run: uv run pytest -q -p no:warnings

@@ -1,0 +1,6 @@
+{
+  "watchlist": ["somehandle", "anotherhandle"],
+  "params": {"history_scope": "full"},
+  "alert_min_severity": "medium",
+  "alert_on_new_clusters": true
+}

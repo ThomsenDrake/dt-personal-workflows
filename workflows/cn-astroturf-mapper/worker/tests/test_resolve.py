@@ -1,13 +1,13 @@
-"""Unit tests for the pure handle-resolution helpers in cn_astroturf_mapper."""
+"""Unit tests for handle resolution and the Grok login helpers."""
 import asyncio
 import os
 
 import pytest
 
-from worker.workflows.cn_astroturf_mapper import (
-    AstroturfMapperInput,
+from worker.cn.grok_login import parse_device_login_output as _parse_device_login_output
+from worker.cn.models import AstroturfMapperInput
+from worker.cn.sources import (
     _extract_status_ids,
-    _parse_device_login_output,
     _parse_user_id,
     _post_cap,
     _resolve_handle_grok_cli,
@@ -66,8 +66,8 @@ def test_parse_device_login_output_empty():
     assert _parse_device_login_output("login failed") == {}
 
 
-def test_handle_source_defaults_to_grok_cli():
-    assert AstroturfMapperInput(target_handles=["x"]).handle_source == "grok_cli"
+def test_handle_source_defaults_to_xmd():
+    assert AstroturfMapperInput(target_handles=["x"]).handle_source == "xmd"
 
 
 def test_history_scope_defaults_to_full_and_caps():
@@ -155,3 +155,113 @@ def test_xmd_200_collects_deduped_ids_and_walks_pages():
     assert entry["user_id"] == "42"
     assert len(client.requests) == 2
     assert client.requests[1][1]["until"] == "2026-01-01"
+
+
+SNOWFLAKE_2024 = str(((1_717_000_000_000 - 1288834974657) << 22) | 12345)
+SNOWFLAKE_2019 = str(((1_560_000_000_000 - 1288834974657) << 22) | 7)
+
+
+def test_snowflake_decodes_creation_time():
+    from worker.cn.sources import snowflake_ms
+
+    assert abs(snowflake_ms(SNOWFLAKE_2024) - 1_717_000_000_000) < 1000
+    assert snowflake_ms("12345") is None
+    assert snowflake_ms("abc") is None
+
+
+def test_validate_ids_rejects_out_of_window_and_non_numeric():
+    from worker.cn.sources import validate_ids
+
+    kept, rejected = validate_ids([SNOWFLAKE_2024, SNOWFLAKE_2019, "notanid"], "2024-01-01", "2025-01-01")
+    assert kept == [SNOWFLAKE_2024]
+    assert set(rejected) == {SNOWFLAKE_2019, "notanid"}
+
+
+def test_full_history_window_starts_at_x_launch():
+    from worker.cn.sources import window
+
+    since, _ = window(AstroturfMapperInput(target_handles=["x"], history_scope="full"))
+    assert since == "2006-03-21"
+    since, _ = window(AstroturfMapperInput(target_handles=["x"], history_scope="recent", lookback_days=30))
+    assert since != "2006-03-21"
+
+
+def test_grok_ids_outside_window_are_rejected_and_flagged(monkeypatch):
+    from worker.cn import sources
+
+    async def fake_grok(handle, since, until, p):
+        return {"handle": handle, "user_id": None, "tweet_ids": [SNOWFLAKE_2024, SNOWFLAKE_2019],
+                "tweets_scanned": 2, "source": "grok_x_search"}
+
+    monkeypatch.setattr(sources, "_resolve_handle_grok_x_search", fake_grok)
+    p = AstroturfMapperInput(target_handles=["a"], handle_source="grok_x_search", history_scope="recent", lookback_days=10000)
+    entry = asyncio.run(sources._resolve_one(None, "a", "2024-01-01", "2025-01-01", p))
+    assert entry["tweet_ids"] == [SNOWFLAKE_2024]
+    assert entry["ids_rejected"] == 1
+    assert "rejected" in entry["warning"]
+
+
+def test_resolution_cache_reuses_ids_and_fetches_only_new_posts(tmp_path, monkeypatch):
+    import httpx
+    from worker.cn import sources
+
+    calls = []
+
+    def handler(request):
+        calls.append(dict(request.url.params))
+        since = request.url.params.get("since")
+        ids = [SNOWFLAKE_2019, SNOWFLAKE_2024] if since < "2020-01-01" else [SNOWFLAKE_2024]
+        return httpx.Response(200, json={"posts": [{"id": i} for i in ids], "meta": {"truncated": False}})
+
+    original = httpx.AsyncClient
+
+    class Client(original):
+        def __init__(self, *a, **kw):
+            kw["transport"] = httpx.MockTransport(handler)
+            super().__init__(*a, **kw)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    p = AstroturfMapperInput(target_handles=["@Handle"], handle_source="xmd", history_scope="full")
+    first = asyncio.run(sources.resolve_all(p, cache_root=str(tmp_path)))
+    second = asyncio.run(sources.resolve_all(p, cache_root=str(tmp_path)))
+    assert set(first[0]["tweet_ids"]) == {SNOWFLAKE_2019, SNOWFLAKE_2024}
+    assert set(second[0]["tweet_ids"]) == {SNOWFLAKE_2019, SNOWFLAKE_2024}
+    assert calls[0]["since"] == "2006-03-21"
+    assert calls[1]["since"] > "2024-01-01"
+    assert second[0]["cache"]["reused_ids"] == 2
+
+
+def test_public_grok_auth_strips_code_from_key_and_url():
+    from worker.cn.grok_login import public_grok_auth
+
+    out = public_grok_auth({"status": "pending", "user_code": "ABCD-EFGH",
+                            "verification_url": "https://accounts.x.ai/device?user_code=ABCD-EFGH&x=1"})
+    assert "user_code" not in out
+    assert out["verification_url"] == "https://accounts.x.ai/device?x=1"
+
+
+def test_partial_xmd_walk_is_never_cached_as_complete(tmp_path, monkeypatch):
+    import httpx
+    from worker.cn import sources
+
+    def handler(request):
+        if request.url.params.get("until"):
+            return httpx.Response(503, text="upstream down")
+        return httpx.Response(200, json={"posts": [{"id": SNOWFLAKE_2024}],
+                                         "meta": {"truncated": True, "next_until": "2024-01-01"}})
+
+    original = httpx.AsyncClient
+
+    class Client(original):
+        def __init__(self, *a, **kw):
+            kw["transport"] = httpx.MockTransport(handler)
+            super().__init__(*a, **kw)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    p = AstroturfMapperInput(target_handles=["h"], handle_source="xmd", history_scope="full")
+    out = asyncio.run(sources.resolve_all(p, cache_root=str(tmp_path)))
+    assert out[0]["tweet_ids"] == [SNOWFLAKE_2024]
+    assert "partial: 1 posts" in out[0]["warning"]
+    assert "complete_walk" not in out[0]
+    cache = sources.load_cache("h", False, str(tmp_path))
+    assert cache is None or cache["complete"] is False

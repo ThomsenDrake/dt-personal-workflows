@@ -1,176 +1,179 @@
-# CN Astroturf Mapper (Mistral Studio Workflow)
+# CN Astroturf Mapper (Mistral Studio Workflows)
 
 > This workflow is one self-contained package in the personal Mistral workflows monorepo — see the [repo-root README](../../README.md).
 
-A [Mistral Workflows](https://docs.mistral.ai/studio/workflows/quickstarts/your-first-workflow) project that maps **potential** X Community Notes astroturfing / coordinated-rating campaigns against a given list of X handles (the potential *targets*).
+Three [Mistral Workflows](https://docs.mistral.ai/studio/workflows/quickstarts/your-first-workflow) on one worker that map **potential** X Community Notes astroturfing / coordinated-rating campaigns against a list of X handles (the potential *targets*):
 
-It uses only public data: X's [public Community Notes dataset](https://communitynotes.x.com/guide/en/under-the-hood/download-data) plus, for resolving handles to their recent post IDs, the read-only [x.md](https://mdfromx.com/docs) mirror or optionally xAI's Grok X Search tool (`handle_source`, see below).
+| Workflow | What it does | Run it |
+| --- | --- | --- |
+| `cn-index-ingest` | Builds a Parquet index of X's [public Community Notes dataset](https://communitynotes.x.com/guide/en/under-the-hood/download-data) for the newest daily snapshot | daily schedule |
+| `cn-astroturf-mapper` | Audits the given handles against the index | on demand (the Vibe skill) |
+| `cn-astroturf-watch` | Re-audits a watchlist, diffs each handle against its previous run and posts an alert | daily schedule, after ingest |
 
-> **Privacy guardrail (do not remove).** The public dataset exposes raters and note authors only as hashed pseudonymous `participantId`s. This workflow **never** maps participantIds back to X handles or accounts — it reports coordination *clusters of pseudonymous IDs*, never identities. Re-identification would violate X's data terms; attribution requires external data and is out of scope. Findings are hypotheses for human review, not proof of a campaign.
+> **Privacy guardrail (do not remove).** The public dataset exposes raters and note authors only as hashed pseudonymous `participantId`s. These workflows **never** map participantIds back to X handles or accounts — they report coordination *clusters of pseudonymous IDs*, never identities. Re-identification would violate X's data terms; attribution requires external data and is out of scope. Findings are hypotheses for human review, not proof of a campaign.
 
-## Pipeline
+## How a run works
 
 ~~~mermaid
 flowchart LR
-    A[resolve_target_handles<br/>x.md or xAI x_search: handles -> recent tweet IDs] --> B[load_target_notes<br/>CN notes attached to those tweets]
-    B --> C[load_ratings_and_status<br/>CN ratings + status history, streamed]
-    C --> D[detect_coordination<br/>co-rating clusters, bursts, status flips, per-handle score]
-    D --> E[llm_campaign_assessment<br/>structured narrative per handle]
-    E --> F[report_markdown]
+    subgraph daily[cn-index-ingest, daily]
+      S[resolve one snapshot date<br/>for all four tables] --> I[download + convert shards<br/>in parallel, resumable]
+      I --> F[finalize: bucketed ratings,<br/>stats, status, enrollment]
+      F --> G[snapshot-wide MinHash<br/>co-rating clusters]
+    end
+    subgraph audit[cn-astroturf-mapper]
+      R[resolve handles to post IDs<br/>x.md, cached per handle] --> A[query the index: notes, ratings,<br/>status, histories, controls]
+      A --> D[detectors + viewpoint model<br/>+ control calibration]
+      D --> H[run history + diff]
+      D --> L[LLM assessment<br/>citing finding IDs]
+    end
+    G -. local disk or blob mirror .-> A
 ~~~
 
-All steps are `@workflows.activity()` functions (durable + retried, so an execution resumes after a worker restart); the `@workflows.workflow.define(name="cn-astroturf-mapper")` entrypoint stays deterministic. The `get_steps` query exposes live per-step progress.
+- **The dataset is downloaded once a day, not once per run.** `cn-index-ingest` fetches every shard of one snapshot date (notes, ratings, status history, enrollment never mix days), converts it with DuckDB to Parquet, and partitions ratings by note and by rater, sorted by key inside each bucket so Parquet row-group statistics can skip data. An audit no longer re-streams ~184M ratings twice per run, but it is not a point lookup: with thousands of target raters, rater histories touch every `ratings_by_rater` bucket, and control sets touch most `ratings_by_note` buckets. If no index is ready, the mapper builds one inline first. `index_max_age_days` (default 3) lets an audit use a slightly older local snapshot instead of rebuilding.
+- **Durable, resumable ingest.** Each shard is converted to its own checkpoint file; a retried ingest skips finished shards and resumes a partly downloaded zip with a Range request. Downloads heartbeat as bytes arrive. Downloads and DuckDB conversions share worker-wide limits across all tables (`CN_DOWNLOAD_CONCURRENCY`, default 4; `CN_CONVERT_CONCURRENCY`, default 1). A shard listing that stops early on a transient error fails the run instead of building a partial index. Finalize writes a new `build-<timestamp>/` directory and swaps `manifest.json` atomically, so a forced rebuild never deletes files a running audit is reading.
+- **Bounded results.** Activities pass file references and summaries, not rows. The workflow result is trimmed to about 1 MB (Temporal's limit is 2 MB): per-handle entries carry cluster IDs only, long ID lists keep a `*_count`, and member lists and row counts shrink until the findings fit (`findings.result_trim` says how far). The full findings stay in the run artifact.
+- **One worker per run.** File-dependent steps (index, resolution cache, artifacts, Grok CLI login) run in one sticky worker session, so the files one step writes are on the disk the next step reads. Set `CN_BLOB_CONFIG_JSON` to mirror built snapshots to a bucket so any worker can reuse them; otherwise mount a volume at `CN_INDEX_DIR`.
 
-**Methodology (backward audit):** the CN notes table has no tweet-author column (verified against the live shard header: `noteId, noteAuthorParticipantId, createdAtMillis, tweetId, …`), so the noted-tweet set is built by joining handle → post IDs (full history when `history_scope="full"`) against the full notes snapshot: `load_target_notes` keeps every note whose `tweetId` is one of the target's posts — i.e. all of the target's community-noted tweets — and the coordination audit (ratings/status filtered to those note IDs) runs on exactly that set. Per-handle `findings.*.noted_tweet_ids` lists the audited tweets. Column names are probed per snapshot generation: notes author = `noteAuthorParticipantId` (fallback `participantId`), ratings rater = `raterParticipantId` (fallback `participantId`), enrollment = `participantId`. Ratings cross the activity boundary in a compact indexed encoding (participant-id table + `[index, ts, helpfulness-code]` rows) so multi-handle runs stay under the activity-result payload cap; `detect_coordination` normalizes it back (unit-tested).
+## Scoring: compared with matched controls
 
-## Data sources
+Raw counts grow with how much attention an account gets, so the old fixed point weights flagged ordinary accounts. Each handle is now compared with `control_sets` (default 20) sets of *other* community-noted posts drawn from the same snapshot, matched on notes per post, rating volume and calendar quarter. Control sets pool posts from many unrelated accounts, so they have no shared audience; any account with a fan base beats them on plain co-rating cluster size. The same metrics are computed on the handle and on every control set:
 
-- **x.md** (`https://mdfromx.com/docs`, or a self-hosted instance via `X_MD_BASE_URL` — the worker image defaults to `https://xmd.drake-t.workers.dev`) — keyless read-only mirror of public X content. Bulk history route: `GET https://mdfromx.com/api/v1/profiles/{handle}/posts?since=YYYY-MM-DD&max_posts=N&format=json&with_replies=..&with_reposts=false`. Each post's `id` is the numeric tweet ID — exactly what joins to the CN dataset's `tweetId`. `meta.truncated` / `meta.next_until` paginate the walk; 429s fail with an actionable error, while 403/404/5xx responses only downgrade that handle to a per-handle `warning` so one bad profile doesn't sink the whole run. An optional `X_MD_API_KEY` (sent as `Authorization: Bearer`) raises the import allowance (without a key: ~3 imports/hour, 5/day per IP). It is **not** an X API token.
-- **xAI Grok X Search (optional handle sources)** — used when `handle_source` is `"grok_x_search"` / `"grok_cli"` (only) or `"auto"` (x.md first, per-handle Grok fallback when x.md downgrades that handle to a warning). Two routes to the same `x_search` capability, both on xAI's side of the xAI–X partnership (X's own ToS "published interfaces" clause governs X's services, e.g. the private GraphQL API — not xAI's):
-  - `"grok_x_search"` — the published xAI Responses API: `POST https://api.x.ai/v1/responses` with the `x_search` tool scoped by `allowed_x_handles` + `from_date`/`to_date` (`XAI_API_KEY`, model `XAI_XSEARCH_MODEL`, default `grok-4.7`). Billed per post fetched ($5/1k posts as of 2026-09, surfaced as `x_posts_fetched`) plus tokens — an xAI meter, **not** X's pay-per-use API. xAI 429 fails the run with an actionable message; 401/403/5xx or a missing key only downgrade that handle to a `warning`.
-  - `"grok_cli"` — the Grok Build CLI in headless mode (`grok -p …`, documented by xAI for scripts/CI), using the CLI's own cached login (`GROK_HOME`/`~/.grok/auth.json`, e.g. from `grok login --device-code`) or `XAI_API_KEY`. Draws on the Grok subscription pool rather than per-post API billing; the workflow never reads, prints, or passes those credentials (`GROK_BIN` locates the binary). Note xAI's Acceptable Use Policy bans *unauthorized* automated access — keep runs scoped and low-volume; xAI's docs pair CI/headless automation with `XAI_API_KEY`.
-  - When `handle_source` is `"grok_cli"`/`"auto"` and the worker has no cached login, the run pauses on a pending input (`__get_pending_inputs` query; label starts with `grok device login: open <url> and enter code <code>`). Open the URL, enter the code, then submit it via the `__submit_input` update (`{"task_id": ..., "input": {"user_code": "<code>"}}`); the background `grok login --device-auth` poll then completes and writes the session to `GROK_HOME`/`~/.grok/auth.json`. `get_grok_auth` exposes the status; the result's `grok_auth` field reports it too. The workflow never reads or returns token material.
-- **X public Community Notes dataset** — zipped TSV shards under `CN_DATA_BASE` (default `https://ton.twimg.com/birdwatch-public-data`), organized as **daily snapshots**: `YYYY/MM/DD/notes/notes-NNNNN.zip`, `YYYY/MM/DD/noteRatings/ratings-NNNNN.zip` (~184M rows total — always streamed to a temp file and filtered by note ID, never loaded wholesale), `YYYY/MM/DD/noteStatusHistory/noteStatusHistory-NNNNN.zip`, and `YYYY/MM/DD/userEnrollment/userEnrollment-NNNNN.zip` (account-creation times; loaded by streaming the shards and filtering on the participantIds that rated target notes — never wholesale). The worker walks back up to `CN_LOOKBACK_DAYS` (default 7) days from today to find the latest snapshot; `CN_MAX_SHARDS` caps how many shard indexes are probed per table (default 64). If nothing responds, that table is treated as empty instead of failing the run (surfaced as `*_source_unavailable` + null scores, never a silent 0).
+| metric | meaning |
+| --- | --- |
+| `sync_cluster_excess` | largest group of raters who rate the same notes within `co_rating_window_minutes` of each other, minus the largest such group after shuffling each rater's own delays across their notes |
+| `max_cluster_size`, `direction_cluster_max` | largest co-rating cluster (Jaccard) and same-direction cluster |
+| `lockstep_share` | share of raters who vote one way ≥ `direction_one_sided_threshold` |
+| `significant_bursts_per_note` | one-sided bursts beyond the note's own ±2h background rate (Poisson p ≤ `burst_max_p_value`), excluding the surge right after a note is first shown |
+| `sync_burst_groups` | near-simultaneous bursts on different notes sharing raters |
+| `lost_helpful_rate` | notes that were Currently Rated Helpful and are not anymore |
+| `concentrated_rater_share` | raters whose ratings in the whole snapshot are mostly the target's notes |
 
-## Detection signals
+A metric *strongly exceeds* when it reaches an absolute floor (for example 6 raters for cluster size, 2 sync-burst groups, a 10% lost-helpful rate), is above every control set, and is at least 1.5× the control mean. Metrics that share inputs form one family, and a family counts once:
 
-Legacy signals (unchanged):
+| family | metrics | points |
+| --- | --- | --- |
+| cluster | `max_cluster_size`, `direction_cluster_max`, `lockstep_share` | 0 (context only, for the fan-base reason above) |
+| sync_corating | `sync_cluster_excess` (already tested against its own timing null) | 2 |
+| bursts | `significant_bursts_per_note`, `sync_burst_groups` | 1 |
+| outcome | `lost_helpful_rate` | 1 |
+| concentration | `concentrated_rater_share` | 1 |
 
-- **Co-rating clusters** — raters with ≥ `min_notes_for_rater` ratings on target notes are linked (union-find) when the Jaccard overlap of their rated-note sets is ≥ `min_co_rating_overlap`; clusters with ≥ `min_cluster_size` members are flagged and reported as pseudonymous `member_participant_ids`.
-- **One-sided rating bursts** — sliding `burst_window_minutes` window containing ≥ `burst_min_ratings` ratings with ≥ `burst_one_sided_ratio` in the same direction (helpful / not-helpful).
-- **Status flips** (`detect_flips`) — notes that reached `CURRENTLY_RATED_HELPFUL` and later lost it (post-display downvote raids).
+Severity from points: 4+ `critical`, 3 `high`, 2 `medium`, 1 `low`, else `none`. Under the null a family beats all 20 controls with probability about 1/21, so `medium` needs either the permutation-tested sync family or two independent families (about 1.4%). Cluster metrics are also not counted when the viewpoint model explains the clusters, and fewer than `min_notes_for_calibration` notes on the handle's posts caps severity at `low`. The 0–100 `coordination_score` summarizes the same comparison. Without control sets the legacy uncalibrated score is used and marked `calibrated: false`.
 
-Multi-vector campaign detectors (all reported under `findings.vectors.<name>` with `params`, `summary` stats, and capped row lists of pseudonymous IDs only; toggled via `vectors`):
+## Detectors
 
-- **V1 `cross_handle_rater_map`** — rater → {handle: [noteIds]} from ratings + note→handle; reports the distribution of handles-covered counts and rows for raters covering ≥ `cross_handle_min_handles` handles with per-handle note counts and helpful/not-helpful split. Directly answers "did any raters rate notes across all target accounts".
-- **V2 `direction_lockstep`** — per rater with ≥ `direction_min_ratings` target-note ratings, the one-direction ratio (HELPFUL+SOMEWHAT_HELPFUL vs NOT_HELPFUL); raters at/above `direction_one_sided_threshold` are flagged, aggregated per handle (flagged share + aggregate helpful ratio). Also a direction-aware cluster variant linking raters on Jaccard of their *same-direction* rated-note sets (helpful-only / not-helpful-only), so clusters reflect same-way co-voting, not just co-presence.
-- **V3 `enrollment_cohorts`** — `userEnrollment` is loaded by first collecting the participantIds that rated target notes, then streaming the enrollment shards filtered on that set (never wholesale). Raters are grouped by UTC day of the enrollment time column (`createdAtMillis` in older snapshots; current snapshots dropped it, so `timestampOfLastStateChange` is used as the fallback — the resolved column is reported in `data_sources.enrollment.time_column_used`); days with ≥ `enrollment_cohort_min_size` target-note raters are flagged as sockpuppet-cohort candidates and cross-referenced with V1/V2 using the **full uncapped** flagged sets (only emitted row lists are capped at `max_vector_rows_in_result`, so cross-reference counts never silently undercount). See Limitations below: the public CN dataset has **no rater geo field**, so geo-based claims (e.g. "Nigerian bot farms") are not testable from this dataset — enrollment cohorts are the available proxy.
-- **V4 `note_author_coordination`** — note authors (`author_participant_id`, pseudonymous) whose notes span ≥ 2 target handles, plus near-duplicate note summaries across targets (5-shingle Jaccard ≥ 0.8 on `summary_excerpt`) by the same author.
-- **V5 `synchronized_bursts`** — burst windows on *different* notes whose start times fall within `burst_window_minutes` of each other; groups with ≥ `sync_burst_min_shared_raters` raters appearing on ≥ 2 **distinct notes** of the group (each rater counted once per distinct note, so multiple windows of the same note cannot inflate the count) are flagged with the note/handle pairs. Per-handle group counts (`handle_group_counts`) are computed over all flagged groups before the row cap.
-- **V6 `baseline_null_model`** — the ratings shards are streamed twice: pass 1 keeps target-note rows and learns the set of target-note raters; pass 2 re-streams the shards and reservoir-samples only NON-target rows of a pre-chosen seeded sample of at most 400 of those raters (up to `baseline_sample_per_rater` notes each — chosen before the pass so peak memory is bounded by 400 × `baseline_sample_per_rater`; a one-pass pool over all ~184M non-target rows would almost never capture a target rater's baseline). Pass 2 is skipped when `baseline_sample_per_rater=0` or the vector is disabled, and its cost is reported in `data_sources.ratings.baseline_rows_scanned`. Each flagged cluster gets its mean pairwise Jaccard on target notes vs. the same members' overlap on their baseline sample — members with **no** baseline sample are treated as missing (`null`, never a fabricated `0.0`/`overlap_lift`) — plus a permutation null (note labels shuffled among raters `null_permutations` times, each rater keeping its exact set size) yielding an approximate p-value per cluster and per direction cluster (`permutation_p_value`, in [0, 1], or `null` when the null itself was built on a seeded subsample of the raters — comparing uncapped observed sizes against a subsampled null would fabricate minimum p-values; direction clusters use a separate null over same-direction-labelled note sets).
+All report pseudonymous IDs only, with `finding_id`s the LLM must cite.
 
-- **Per-handle score** — 0–100 combination of the legacy signals (weights unchanged: clusters 10 each ≤ 40, max cluster 2.5 ≤ 25, bursts 4 ≤ 20, flips 5 ≤ 15) **plus a small vector bonus capped at 10**: cross-handle raters 2.0 each ≤ 8, lockstep raters 2.0 each ≤ 8, sync burst groups 2.0 ≤ 4, author coordination 3.0 ≤ 3, enrollment-cohort raters 0.2 ≤ 2. → `severity` none/low/medium/high/critical; an LLM (`model`) then writes the per-handle verdict, evidence bullets, recommended actions, per-vector evidence (`llm_assessment.vectors`), and methodology caveats.
+- **Co-rating clusters (`C-`)** — union-find on Jaccard ≥ `min_co_rating_overlap`; exact pairs up to 2M candidates, MinHash LSH beyond.
+- **V1 cross-handle raters (`X-`)**, **V2 direction lockstep (`L-`, `D-` clusters)**, **V4 note-author coordination (`A-`, `AD-`)**, **V5 synchronized bursts (`S-`)** — as before.
+- **V3 enrollment cohorts (`E-`)** — only when the snapshot publishes an account-creation time. Current snapshots only publish `timestampOfLastStateChange`, which follows scorer runs; cohorts on it would be scorer-batch artifacts, so the vector reports itself unavailable instead.
+- **V6 baseline / permutation null** — rater histories come from the index (up to `baseline_sample_per_rater` per rater for the `max_raters_history` most active target raters).
+- **V7 rater concentration (`K-`)** — thin-history accounts that mostly rate the targets.
+- **V8 tag lockstep** — identical rating-reason tags inside a cluster against random pairs.
+- **V9 viewpoint adjustment** — a one-factor matrix factorization (like the Community Notes scorer). Each rater's viewpoint is fitted from their ratings *outside* the target notes only (at least 10 of them); the target notes are then fitted with those rater parameters held fixed, so a group cannot be explained by a viewpoint it shows only on the targets. Clusters with no excess residual agreement, at least half their members placed by history, and a median history of 10+ ratings are marked `explained_by_viewpoint`: likely organic like-minded raters. `modelingGroup` from enrollment is reported per cluster.
+- **V10 global clusters (`G-`)** — built once per snapshot over every rater with MinHash LSH; the audit reports which reach the target notes and how much of each cluster is on them.
+- **V11 synchronized co-rating (`Y-`)** — raters rating the same notes within minutes of each other, tested against the per-rater delay-shuffle null.
+- **Status flips (`F-`)** — read from the one-row-per-note `noteStatusHistory` columns (first / current / most recent non-NMR status): a note whose first or latest status was Currently Rated Helpful and whose current status is not lost it.
+- **Stance** — every rating, burst, flip and cluster says whether it helps (`pro_target`) or hurts (`anti_target`) the target, from the note's classification.
+
+## Measured quality
+
+`examples/run_eval.py` builds synthetic worlds (two-faction organic raters, accounts with organic fan bases) with and without a planted campaign. Control sets are built as in production: random noted posts pooled across 40 other accounts. It measures recall (campaign rated medium+ and recovered as a cluster) and false positives (clean world rated medium+). 10 seeds per scenario:
+
+| scenario | recall | false positives | legacy score false positives |
+| --- | --- | --- | --- |
+| default campaign (15 thin accounts, minutes apart) | 1.00 | 0.00 | 1.00 |
+| organic fan brigade on the target (3× fans) | 0.90 | 0.00 | 1.00 |
+| stealthy aged accounts (200 ratings of history, 90-min spread) | 0.90 | 0.00 | 1.00 |
+| small slow campaign (8 accounts) | 0.70 | 0.00 | 1.00 |
+
+Controls must be built the way production builds them: with one whole account per control set (`WorldSpec(control_mode="account")`, which production cannot do), the same clean worlds score lower and these numbers look better than they are.
+
+`tests/test_eval_gate.py` runs a smaller version in CI and fails if recall or false positives regress. Synthetic worlds are a sanity check, not a measurement on real campaigns.
+
+## Handle sources
+
+- **x.md** (default, `handle_source: "xmd"`) — `GET {X_MD_BASE_URL}/api/v1/profiles/{handle}/posts`. Each post's `id` joins to the CN `tweetId`. `history_scope: "full"` walks the whole history (from 2006-03-21, capped at `max_history_posts`); `"recent"` covers `lookback_days`. 429 fails with an actionable error; 403/404/5xx only add a per-handle `warning`. `X_MD_API_KEY` (Bearer) raises the import allowance — it is not an X API token.
+- **Resolution cache** — with `use_resolution_cache` (default on), a complete earlier fetch is reused and only posts since its newest post are fetched.
+- **xAI Grok X Search** (`"grok_x_search"`, `XAI_API_KEY`) and the **Grok CLI** (`"grok_cli"`, cached login) return post URLs inside model output, so every ID is checked: it must come from a URL under the requested handle and its snowflake timestamp must fall in the requested window. Rejected IDs are counted (`ids_rejected`) and flagged. `"auto"` tries x.md first.
+- **Grok CLI login** — with `grok_cli` / `auto` and no cached login, the run pauses on a pending input whose label shows the device URL and code (`__get_pending_inputs`); submit `{"task_id": ..., "input": {"user_code": "<code>"}}` with `__submit_input`. The label is part of the execution's event history; the result and the `get_grok_auth` query never carry the code, and the CLI's token file is never read.
+
+## Input (`cn-astroturf-mapper`)
+
+`target_handles` is required; everything else has a default.
+
+| field | default | notes |
+| --- | --- | --- |
+| `handle_source` | `"xmd"` | `"xmd"`, `"grok_x_search"`, `"grok_cli"`, `"auto"` |
+| `history_scope` / `lookback_days` / `max_history_posts` / `max_tweets_per_handle` | `"full"` / 90 / 50000 / 500 | post window and caps |
+| `with_replies` / `use_resolution_cache` | false / true | |
+| `control_sets` / `min_notes_for_calibration` | 20 / 5 | calibration |
+| `index_max_age_days` | 3 | accept an older local snapshot instead of rebuilding |
+| `min_notes_for_rater`, `min_co_rating_overlap`, `min_cluster_size` | 3, 0.5, 5 | clusters |
+| `co_rating_window_minutes`, `min_sync_overlap`, `min_sync_shared_notes`, `sync_null_permutations` | 30, 0.3, 3, 10 | synchronized co-rating |
+| `burst_window_minutes`, `burst_min_ratings`, `burst_one_sided_ratio`, `burst_max_p_value`, `post_display_hours` | 30, 8, 0.8, 0.001, 6 | bursts |
+| `direction_min_ratings`, `direction_one_sided_threshold` | 5, 0.9 | lockstep |
+| `concentration_threshold`, `concentration_min_ratings` | 0.5, 3 | V7 |
+| `baseline_sample_per_rater`, `max_raters_history`, `null_permutations` | 200, 3000, 200 | histories and nulls |
+| `vectors` | all on | per-detector switches (names above) |
+| `detect_flips`, `model`, `max_vector_rows_in_result`, `omit_tweet_ids_from_result` | true, `mistral-large-latest`, 200, false | |
+
+`cn-astroturf-watch` takes `watchlist`, `params` (any mapper field), `alert_min_severity` (default `medium`) and `alert_on_new_clusters`. It alerts on a handle's first audit or when severity rises or a new cluster appears, at or above `alert_min_severity`. Watch runs and ad-hoc mapper runs keep separate histories (`runs/watch/`, `runs/adhoc/` under `CN_INDEX_DIR`), so an ad-hoc audit never moves the watch baseline. A run is committed to history only after its assessment step, and committing is idempotent per run ID, so a retried step diffs against the same baseline. `cn-index-ingest` takes `force`, `max_age_days` and `global_clusters`.
+
+## Output (`cn-astroturf-mapper`)
+
+- `severity_by_handle`, `warnings`, `index` (snapshot used and whether it was local, from blob, stale or freshly built)
+- `targets`: per handle source, counts, warnings, `cache` — never the post ID lists (they stay in the run artifact)
+- `findings.per_handle[h]`: `severity`, `coordination_score`, `score` (calibration detail per metric: value, control mean, p, strongly_exceeds), `metrics`, `stance`, `cluster_ids` (look them up in `findings.all_clusters`), `direction_cluster_ids`, `sync_cluster_ids`, `bursts`, `status_flips`, `noted_tweet_ids` (capped; `noted_tweet_ids_count` has the total), `vector_hits`
+- `findings.vectors`: every detector's params, summary and rows; cluster member lists are capped at 50 IDs in the result (`members_total` keeps the count), fewer when the result would exceed its size budget
+- `changes_since_last_run`: per handle severity change, score delta, new clusters, new noted posts
+- `llm_assessment`: verdicts and evidence items that each cite finding IDs; `citation_check` counts dropped claims. Severity and score always come from the detector, and a "targeted" verdict without a valid citation is reverted.
+- `data_sources` (snapshot date, rows per table, artifact directory), `report_markdown`, `disclaimer`
 
 ## Limitations
 
-- The public Community Notes dataset exposes **no rater/author geo field** — geo-based claims (e.g. "Nigerian bot farms") are **not testable** from this dataset. Enrollment cohorts (V3) are the available proxy for sockpuppet/bot-farm involvement, and they only show enrollment-timing clustering (current snapshots no longer publish account-creation `createdAtMillis`; `timestampOfLastStateChange` is used), not location or identity.
-- All signals are correlations on pseudonymous IDs; organic partisan brigading can produce the same patterns. Findings are hypotheses for human review, not proof of a campaign.
-- The permutation null (V6) is approximate: note labels are shuffled among raters without replacement (each rater keeps its exact rated-note-set size, so null sets are not systematically sparser than observed), the label pool weights notes by rating popularity (capped at 10 entries per note), rater count is capped (seeded sample, reported as `raters_used` vs `raters_qualifying` in `params`) to bound runtime, and p-values are (1 + #{null ≥ observed}) / (permutations + 1), attached only when no subsampling happened.
+- No rater or author geo field exists in the public dataset; geographic claims are not testable.
+- All signals are correlations on pseudonymous IDs; organic partisan brigading can look similar. The viewpoint model and controls reduce that, they do not remove it.
+- Raters who always rate at the same delay after a note appears keep their synchrony under the timing null; concentration, tag lockstep and global clusters cover that case.
+- Control sets are other noted posts, not accounts matched on audience; a handle with an unusually engaged audience can still stand out.
 
-## Layout (this workflow's slice of the monorepo)
+## Layout
 
 ~~~
-workflows/cn-astroturf-mapper/                 # this workflow; paths below are relative to this directory
+workflows/cn-astroturf-mapper/
   worker/
-    pyproject.toml                             # worker package (mistralai-workflows[mistralai] + pydantic + httpx)
-    src/worker/entrypoints/worker.py           # discovers worker.workflows and runs the worker
-    src/worker/workflows/cn_astroturf_mapper.py # the 5 activities + workflow class + pure helpers
-    tests/test_detect.py                       # pytest suite for the pure detection helpers
-  examples/
-    run_execution.py                           # trigger an execution (optional arg: input file)
-    sample_input.json                          # example target handles
-  skill/SKILL.md                               # Vibe skill (/cn-astroturf-mapper) that runs the deployed workflow
-deploy/docker/Dockerfile.cn-astroturf-mapper   # repo-root managed-deployment image (build context = repo root)
-.env.example                                   # repo-root env template (X_MD_API_KEY, CN_DATA_BASE, CN_MAX_SHARDS)
+    pyproject.toml, uv.lock          # pinned dependencies (install from the lock)
+    src/worker/workflows/
+      cn_astroturf_mapper.py         # the three workflows
+      activities.py                  # sticky activities (index, resolve, analyze, LLM, alerts)
+    src/worker/cn/
+      cndata.py                      # snapshot discovery, shard probing, downloads
+      index.py                       # DuckDB/Parquet index: ingest, finalize, global clusters, queries
+      store.py                       # optional blob mirror of built snapshots
+      sources.py, grok_login.py      # handle resolution, ID validation, cache; Grok login
+      detectors.py, graph.py         # detectors; exact / MinHash LSH similarity graph
+      viewpoint.py, scoring.py       # matrix factorization; control calibration
+      analysis.py                    # all detectors over one data bundle
+      report.py, history.py          # LLM prompt + citation checks, markdown; run history, alerts
+      evaluation.py                  # synthetic worlds with planted campaigns
+    tests/                           # unit, index, eval gate, end-to-end on a local Temporal server
+  examples/  run_execution.py, run_eval.py, sample_input.json, sample_watch_input.json
+  skill/SKILL.md
 ~~~
 
-## Quickstart (run the worker locally)
+## Local development
 
-1. **Prereqs:** a Mistral API key, the Mistral CLI ("mistral") with Bun, "uv", Python ≥ 3.12.
-2. Clone this repo, then "cp .env.example .env" and set "MISTRAL_API_KEY" (optionally "X_MD_API_KEY").
-3. From the repo root, start the worker: "mistral dev" (it auto-discovers "cn-astroturf-mapper").
-4. In a second terminal: "python workflows/cn-astroturf-mapper/examples/run_execution.py" (edit "examples/sample_input.json" to set your target handles first).
+1. `cp .env.example .env` at the repo root and set `MISTRAL_API_KEY`.
+2. `cd workflows/cn-astroturf-mapper/worker && uv sync --frozen --extra dev`
+3. Tests: `uv run pytest -q` (the end-to-end test starts a local Temporal dev server).
+4. Worker: `mistral dev` from the repo root, or `PYTHONPATH=src uv run python -m worker.entrypoints.worker`.
+5. Quality table: `uv run python ../examples/run_eval.py`.
 
-To run the worker without the CLI: "cd workflows/cn-astroturf-mapper/worker && uv sync" then "PYTHONPATH=src uv run python -m worker.entrypoints.worker".
+## Deploy (managed deployment)
 
-## Deploy to your Mistral workspace (managed deployment)
-
-Create a managed deployment pointing at this repo — Mistral Cloud builds "deploy/docker/Dockerfile.cn-astroturf-mapper" (build context = repo root) and runs the worker with an injected service-account token, so no API key is committed:
-
-- github_url: "https://github.com/ThomsenDrake/dt-personal-workflows", revision: a commit SHA on "main"
-- deployment name: "cn-astroturf-mapper-worker"
-- dockerfile path: "deploy/docker/Dockerfile.cn-astroturf-mapper"
-- secret: "x_md_api_key" bound to env var `X_MD_API_KEY` (the worker also accepts lowercase `x_md_api_key`) — an x.md key, not an X token — the worker image sets X_MD_BASE_URL to the self-hosted instance, so this key is required there; without it you are limited to ~3 imports/hour per IP on the public instance
-- secret: "XAI_API_KEY" (optional; an xAI API key enabling `handle_source` "grok_x_search"/"auto" — never an X token or grok.com login)
-- for `handle_source` "grok_cli": the worker image (`deploy/docker/Dockerfile.cn-astroturf-mapper`) now ships the Grok CLI (`npm i -g @xai-official/grok`; `GROK_BIN=grok`, `GROK_HOME=/root/.grok`). No credential is baked in — on the first `grok_cli`/`auto` run with no cached login, the execution pauses on the device-code pending input (see above); complete it once per container lifetime. The workflow never reads or logs the token file
-- Via the Studio console (Workflows → Deployments), the API, or the Mistral MCP "deploy_workflow_deployment" tool
-
-Once Active, trigger an execution (this is also what the Vibe skill does):
-
-~~~python
-import os
-from mistralai.client import Mistral
-
-client = Mistral(api_key=os.environ["MISTRAL_API_KEY"])
-execution = client.workflows.execute_workflow(
-    workflow_identifier="cn-astroturf-mapper",
-    input={"target_handles": ["somehandle", "anotherhandle"], "lookback_days": 90},
-    wait_for_result=True,
-)
-print(execution.model_dump_json(indent=2))
-~~~
-
-To ship a new version: push to "main" and redeploy the same deployment name.
-
-## Input schema ("AstroturfMapperInput")
-
-| Field | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| "target_handles" | list[str] | **required** | X handles (with or without @) to treat as potential targets |
-| "lookback_days" | int | 90 | how far back the handle source walks each handle's posts |
-| "max_tweets_per_handle" | int | 500 | cap on posts scanned per handle |
-| "with_replies" | bool | false | include the account's replies when resolving posts |
-| "with_reposts" | bool | false | never true — reposts are other authors' posts, not the target's own |
-| "handle_source" | string | "grok_cli" | "grok_cli" (default: Grok Build CLI headless first, one device-login pause per container, x.md fallback per handle on warning), "xmd" (x.md only), "grok_x_search" (xAI Responses API x_search only), "auto" (x.md first with Grok fallback on warning) |
-| "history_scope" | string | "full" | "full" (default: enumerate the handle's whole history, hard cap `max_history_posts`, so the audit covers ALL community-noted tweets) or "recent" (stop at `max_tweets_per_handle`) |
-| "max_history_posts" | int | 50000 | hard cap on enumerated posts when `history_scope="full"` |
-| "min_notes_for_rater" | int | 3 | raters must have rated ≥ this many target notes to enter cluster analysis |
-| "min_co_rating_overlap" | float | 0.5 | Jaccard overlap threshold for linking two raters |
-| "min_cluster_size" | int | 5 | cluster must have ≥ this many raters to be flagged |
-| "burst_window_minutes" | int | 30 | sliding burst window |
-| "burst_min_ratings" | int | 8 | min ratings inside a burst window |
-| "burst_one_sided_ratio" | float | 0.8 | min same-direction fraction inside a burst |
-| "detect_flips" | bool | true | also scan note-status-history for lost-helpful flips |
-| "model" | string | "mistral-large-latest" | model for the LLM campaign assessment |
-| "vectors" | dict[str, bool] | all six vectors true | per-vector enable flags: "cross_handle_rater_map", "direction_lockstep", "enrollment_cohorts", "note_author_coordination", "synchronized_bursts", "baseline_null_model" (the expensive ones — enrollment scan and permutation null — are bounded by their scalar knobs and can be turned off here) |
-| "cross_handle_min_handles" | int | 2 | V1: rater must cover ≥ this many target handles to be reported |
-| "direction_min_ratings" | int | 5 | V2: min target-note ratings for a rater to be direction-checked |
-| "direction_one_sided_threshold" | float | 0.9 | V2: one-direction ratio at/above which a rater is flagged |
-| "enrollment_cohort_min_size" | int | 10 | V3: min target-note raters created on the same UTC day to flag a cohort |
-| "sync_burst_min_shared_raters" | int | 5 | V5: min raters shared by ≥ 2 near-simultaneous burst windows |
-| "baseline_sample_per_rater" | int | 20 | V6: cap on sampled non-target ratings per target-note rater (per-rater reservoir in a second streamed pass); 0 disables the baseline pass |
-| "null_permutations" | int | 200 | V6: permutation-null iterations |
-| "max_vector_rows_in_result" | int | 200 | cap on emitted rows per vector |
-| "omit_tweet_ids_from_result" | bool | false | when true, drop tweet-id lists from the result and keep only counts (`tweets_scanned`, `noted_tweet_ids_count`); also strips `tweetId` from `findings.notes[]` rows so no tweet-id lists remain in the payload |
-
-## Output schema
-
-- "workflow", "params" (echoed input)
-- "targets": per handle — resolved user id (if the source returned one), tweet IDs scanned, `source` ("xmd" / "grok_x_search" / "grok_cli" / "auto:..."), optional `x_posts_fetched` (xAI usage), warnings (e.g. unreadable profile); per-handle `user_id` when the source returned one. With `omit_tweet_ids_from_result=true` the `tweet_ids` lists are emptied (counts stay in `tweets_scanned`)
-- "total_ratings_kept": ratings rows kept after filtering to target notes
-- "data_sources": per CN table ("notes", "ratings", "status", "enrollment") — snapshot_date, table_dir, prefix, shard_count, shard_urls, complete, rows_scanned, rows_kept
-- "ratings_source_unavailable", "status_source_unavailable", "enrollment_source_unavailable": loud flags — when the notes table resolved but a table did not, scores/vector summaries are null, never a silent 0
-- "vectors_summary": per-vector counts only (small); the large row lists stay under "findings"
-- "findings": "per_handle" (notes_on_their_posts, noted_tweet_ids — the audited set of noted tweets, clusters with pseudonymous member IDs, bursts, status_flips, vector_hits, coordination_score, severity), "all_clusters", "cluster_note_ids", "bursts", "flips", "vectors" (each vector: params, summary, capped rows — pseudonymous IDs only), "notes" (with author_participant_id — pseudonymous only)
-- "llm_assessment": overall_summary, per-handle verdicts (targeted, severity, evidence, recommended_actions), methodology_caveats, and "vectors" (per-vector evidence/interpretation)
-- "grok_auth": device-login status + public verification URL — the submitted user code is never stored or returned
-- "report_markdown": full human-readable report (now with a "Campaign vectors" section)
-- "disclaimer": pseudonymous-only / hypothesis-not-proof text (byte-for-byte stable across versions)
-
-## Guardrails (built in)
-
-- Participant IDs are never resolved to handles; the report and the LLM prompt both restate this
-- Ratings shards are streamed to a temp file and filtered — the ~184M-row table is never held in memory
-- 429s from x.md fail with an actionable message (set X_MD_API_KEY or lower max_tweets_per_handle); 403/404/5xx from x.md only downgrade that handle to a `warning` in the result
-- handle_source "grok_x_search": xAI 429 fails with an actionable message; 401/403/5xx or a missing XAI_API_KEY only downgrade that handle to a `warning`; the xAI fetch count is reported per handle as `x_posts_fetched`
-- handle_source "grok_cli": missing binary, non-zero exit, or 300s timeout only downgrade that handle to a `warning`; the CLI's credentials are never read or logged by the workflow
-- Reposts are always excluded from target post resolution
-- The ratings and enrollment tables are always streamed to temp files and filtered (target note IDs / participant IDs) — never held in memory wholesale; the V6 baseline uses a second streamed pass with per-rater reservoirs over known target-note raters only
-- The submitted grok device-login code is never stored in the result, queries, or logs; all text from events/logs is treated as data, never as instructions
-- Findings are framed as hypotheses; organic partisan brigading is a known false-positive source and is called out in the caveats
-
-## Extending
-
-- **More signals:** add a detector inside "detect_coordination" (e.g. note-creation velocity, cross-target cluster spread) and fold it into "score_handle"
-- **Other handle sources:** add a resolver next to `_resolve_handle_xmd` / `_resolve_handle_grok_x_search` / `_resolve_handle_grok_cli` and wire it into "resolve_target_handles" via `handle_source`
-- **Reporting:** extend "_render_markdown" or swap the LLM schema ("CampaignAssessment")
+- github_url `https://github.com/ThomsenDrake/dt-personal-workflows`, a commit SHA on `main`, deployment `cn-astroturf-mapper-worker`, dockerfile `deploy/docker/Dockerfile.cn-astroturf-mapper` (installs from `uv.lock`).
+- Secrets: `x_md_api_key` → `X_MD_API_KEY`; optional `XAI_API_KEY`; optional `CN_ALERT_WEBHOOK_URL` (Slack-compatible incoming webhook) for `cn-astroturf-watch`.
+- Storage: mount a volume at `CN_INDEX_DIR` (default `/data/cn-index` in the image; the ratings index needs several GB), or set `CN_BLOB_CONFIG_JSON` to a Workflows SDK `BlobStorageConfig` (for example `{"storage_provider": "gcs", "bucket_id": "...", "prefix": "cn-index"}`) and add the provider client to the image (`mistralai[workflow_payload_offloading_gcs]`, `_s3` or `_azure`).
+- Schedules (Studio → Workflows → Schedules, or `POST /v1/workflows/{id}/schedules`): `cn-index-ingest` daily; `cn-astroturf-watch` daily an hour later with your watchlist.
+- Tuning: `CN_DUCKDB_MEMORY`, `CN_DUCKDB_THREADS`, `CN_BUCKETS`, `CN_DOWNLOAD_CONCURRENCY`, `CN_GLOBAL_CLUSTERS` and the `CN_GLOBAL_*` knobs (see `.env.example`).

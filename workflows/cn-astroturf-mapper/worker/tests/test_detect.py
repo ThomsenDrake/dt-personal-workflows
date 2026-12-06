@@ -1,22 +1,17 @@
-"""Unit tests for the pure coordination-detection helpers in cn_astroturf_mapper."""
+"""Unit tests for the pure coordination detectors and their wiring through analyze()."""
 import asyncio
 
-from worker.workflows.cn_astroturf_mapper import (
-    AstroturfMapperInput,
-    _baseline_reservoir_update,
-    _cap_raters,
-    _choose_baseline_raters,
-    _denormalize_data,
+from worker.cn.analysis import DataBundle, analyze
+from worker.cn.grok_login import public_grok_auth as _public_grok_auth
+from worker.cn.models import AstroturfMapperInput
+from worker.cn.report import omit_tweet_ids as _omit_tweet_ids_from_result
+from worker.cn.detectors import (
     direction_permutation_null,
-    _omit_tweet_ids_from_result,
     _note_label_pool,
     _permute_note_labels,
-    _public_grok_auth,
-    _rater_pid,
     baseline_vs_target_overlap,
     cross_handle_rater_map,
     detect_bursts,
-    detect_coordination,
     detect_status_flips,
     direction_lockstep,
     find_corating_clusters,
@@ -28,6 +23,21 @@ from worker.workflows.cn_astroturf_mapper import (
     score_handle,
     synchronized_bursts,
 )
+
+async def _detect_coordination_async(targets, notes, data, p):
+    enrollment = {r["participantId"]: {"createdAtMillis": r["createdAtMillis"]} for r in data.get("enrollment_rows") or []}
+    bundle = DataBundle(
+        targets=targets, notes=notes, ratings_by_note=data.get("ratings_by_note") or {},
+        status_by_note=data.get("status_by_note") or {}, enrollment=enrollment,
+        enrollment_has_creation_time=bool(enrollment),
+        rater_histories={k: [(n, "H") for n in v] for k, v in (data.get("baseline_by_rater") or {}).items()},
+        enrollment_available=not data.get("enrollment_source_unavailable"),
+    )
+    return analyze(bundle, p)
+
+
+def detect_coordination(targets, notes, data, p):
+    return _detect_coordination_async(targets, notes, data, p)
 
 
 def test_clusters_group_high_overlap_raters():
@@ -237,6 +247,16 @@ def test_v5_distant_windows_not_synchronized():
     assert res["summary"]["sync_groups_flagged"] == 0
 
 
+def test_v5_busy_timeline_does_not_chain_into_one_long_group():
+    raters = [f"r{i}" for i in range(6)]
+    ratings = {f"n{k}": _burst_note(raters, 1_000_000 + k * 20_000) for k in range(10)}
+    res = synchronized_bursts(ratings, {n: "h" for n in ratings}, window_ms=30_000, min_ratings=6,
+                              one_sided_ratio=0.8, min_shared_raters=5, max_rows=50)
+    assert res["summary"]["sync_groups_flagged"] >= 2
+    for row in res["rows"]:
+        assert len(row["notes"]) <= 2
+
+
 # ── V6: baseline / permutation null ──
 
 
@@ -300,9 +320,10 @@ def test_detect_coordination_emits_all_vectors():
     p, targets, notes, data = _two_handle_fixture()
     f = asyncio.run(detect_coordination(targets, notes, data, p))
     vecs = f["vectors"]
-    assert set(vecs) == {
+    assert set(vecs) >= {
         "cross_handle_rater_map", "direction_lockstep", "enrollment_cohorts",
         "note_author_coordination", "synchronized_bursts", "baseline_null_model",
+        "rater_concentration", "tag_lockstep", "viewpoint_adjustment", "global_clusters", "synchronized_corating",
     }
     v1 = vecs["cross_handle_rater_map"]
     assert v1["summary"]["raters_flagged"] == 6  # every rater rated notes on both handles
@@ -357,51 +378,6 @@ def test_score_handle_vector_bonus_small_and_capped():
 # ── compact cross-activity encoding + live column names ──
 
 
-def test_rater_pid_column_probe():
-    assert _rater_pid({"raterParticipantId": "abc"}) == "abc"  # current noteRatings header
-    assert _rater_pid({"participantId": "def"}) == "def"        # older snapshots
-    assert _rater_pid({}) is None
-
-
-def test_denormalize_compact_ratings_round_trip():
-    data = {
-        "participants": ["r0", "r1"],
-        "ratings_by_note": {"n1": [[0, 100, "H"], [1, 200, "N"], [0, 300, ""]]},
-        "status_by_note": {"n1": [[5, "CURRENTLY_RATED_HELPFUL"]]},
-        "baseline_by_rater": {"0": ["b1", "b2"]},
-    }
-    out = _denormalize_data(data)
-    assert out["ratings_by_note"]["n1"][0] == {"noteId": "n1", "participantId": "r0", "createdAtMillis": 100, "helpfulness": "HELPFUL"}
-    assert out["ratings_by_note"]["n1"][1]["helpfulness"] == "NOT_HELPFUL"
-    assert out["ratings_by_note"]["n1"][2]["helpfulness"] == ""
-    assert out["status_by_note"]["n1"][0] == {"noteId": "n1", "createdAtMillis": 5, "status": "CURRENTLY_RATED_HELPFUL"}
-    assert out["baseline_by_rater"] == {"r0": ["b1", "b2"]}
-
-
-def test_detect_coordination_accepts_compact_load_shape():
-    p, targets, notes, data = _two_handle_fixture()
-    compact = {
-        "participants": [f"r{i}" for i in range(6)],
-        "ratings_by_note": {
-            "n1": [[i, i * 1000, "H"] for i in range(6)],
-            "n2": [[i, i * 1000, "H"] for i in range(6)],
-        },
-        "status_by_note": {},
-        "baseline_by_rater": {str(i): ["b1"] for i in range(6)},
-        "total_ratings_kept": 12,
-        "enrollment_ms": [1_700_000_000_000] * 6,  # index-aligned ts list (payload cap)
-        "enrollment_source_unavailable": False,
-    }
-    f = asyncio.run(detect_coordination(targets, notes, compact, p))
-    v1 = f["vectors"]["cross_handle_rater_map"]
-    assert v1["summary"]["raters_flagged"] == 6
-    assert v1["rows"][0]["participantId"] == "r0"
-    assert f["all_clusters"][0]["member_participant_ids"] == [f"r{i}" for i in range(6)]
-    # enrollment_ms was expanded back into rows (all 6 on the same UTC day; cohort < 10 not flagged)
-    assert f["vectors"]["enrollment_cohorts"]["summary"]["raters_with_enrollment"] == 6
-    assert f["vectors"]["enrollment_cohorts"]["summary"]["cohorts_flagged"] == 0
-
-
 # ── Review-fix regression tests (PR #17 morning-star findings 1-8) ──
 
 import random as _random
@@ -437,16 +413,12 @@ def test_f2_permutation_null_preserves_set_sizes():
     assert 0.0 <= null["summary"]["p_value_mean_overlap"] <= 1.0
 
 
-def test_f3_negative_rater_index_maps_to_none_and_is_not_attributed():
+def test_f3_unknown_rater_rows_are_not_attributed():
     data = {
-        "participants": ["r0"],
-        "ratings_by_note": {"n1": [[0, 100, "H"], [-1, 200, "H"]]},  # -1 = missing rater column
+        "ratings_by_note": {"n1": [{"participantId": "r0", "createdAtMillis": 100, "helpfulness": "HELPFUL"},
+                                   {"participantId": None, "createdAtMillis": 200, "helpfulness": "HELPFUL"}]},
         "status_by_note": {},
     }
-    out = _denormalize_data(data)
-    assert out["ratings_by_note"]["n1"][0]["participantId"] == "r0"
-    assert out["ratings_by_note"]["n1"][1]["participantId"] is None  # NOT participants[-1]
-    # and detect_coordination never builds a rater entry for the unknown rater
     p = AstroturfMapperInput(target_handles=["h"], max_vector_rows_in_result=10)
     targets = [{"handle": "h", "tweet_ids": ["t1"], "tweets_scanned": 1}]
     notes = [{"noteId": "n1", "tweetId": "t1", "author_participant_id": "x", "createdAtMillis": 1,
@@ -522,24 +494,6 @@ def test_f7_omit_tweet_ids_also_strips_findings_notes():
     assert findings["notes"][0]["noteId"] == "n1"
 
 
-def test_f8_baseline_reservoir_is_order_independent_and_bounded():
-    # pass-2 reservoir: a rater's non-target rows are sampled uniformly regardless of the
-    # order they arrive in (they may all precede the rater's first target-note row)
-    rng = _random.Random(3)
-    res, seen = {}, {}
-    for i in range(100):  # 100 non-target rows for rater 0, arriving "before" any target row
-        _baseline_reservoir_update(res, seen, 0, f"b{i}", cap=20, rng=rng)
-    assert len(res[0]) == 20 and len(set(res[0])) == 20  # per-rater cap respected
-    assert seen[0] == 100
-    _baseline_reservoir_update(res, seen, 1, "x1", cap=20, rng=rng)
-    assert res[1] == ["x1"]
-    # rater-level cap keeps the map bounded (seeded sample)
-    big = {i: [f"n{i}"] for i in range(1000)}
-    capped = _cap_raters(big, 400, _random.Random(3))
-    assert len(capped) == 400 and set(capped) <= set(big)
-    assert _cap_raters(big, 2000, _random.Random(3)) is big  # under the cap: unchanged
-
-
 def test_f9_unknown_rater_rows_do_not_crash_or_get_attributed_in_v5():
     # a ratings row with participantId None (missing rater column) must still count toward
     # window size/ratio but never enter the rater sets (sorted() would crash on None vs str)
@@ -557,20 +511,6 @@ def test_f9_unknown_rater_rows_do_not_crash_or_get_attributed_in_v5():
     row = out["rows"][0]
     assert row["shared_rater_count"] == 6
     assert None not in row["shared_raters"] and all(isinstance(p, str) for p in row["shared_raters"])
-
-
-def test_f11_baseline_raters_are_pre_bounded_before_pass_2():
-    # the rater set for the V6 pass-2 reservoirs must be chosen BEFORE the scan so peak
-    # memory is bounded by max_raters * per-rater cap, not by #target-note raters
-    raters = {f"r{i}" for i in range(100_000)}
-    chosen = _choose_baseline_raters(raters, 400, _random.Random(11))
-    assert len(chosen) == 400 and chosen <= raters
-    assert chosen == _choose_baseline_raters(raters, 400, _random.Random(11))  # deterministic seed
-    small = {"a", "b"}
-    assert _choose_baseline_raters(small, 400, _random.Random(11)) == small  # under cap: keep all
-    # _cap_raters stays as a no-op safeguard once the set is pre-bounded
-    res = {i: ["n"] for i in range(400)}
-    assert _cap_raters(res, 400, _random.Random(11)) is res
 
 
 def test_m1_v5_shared_raters_counted_per_distinct_note():
@@ -611,8 +551,8 @@ def test_m2_p_value_null_when_null_was_subsampled():
     notes = [{"noteId": "n1", "tweetId": "t1", "author_participant_id": "x", "createdAtMillis": 1,
               "classification": "MISINFORMED_OR_POTENTIALLY_MISLEADING", "summary_excerpt": "s"}]
     ratings = {"n1": [{"participantId": f"r{i}", "createdAtMillis": i, "helpfulness": "HELPFUL"} for i in range(1600)]}
-    data = {"ratings_by_note": ratings, "status_by_note": {}, "total_ratings_kept": 1600,
-            "vectors": {"enrollment_cohorts": False}}
+    data = {"ratings_by_note": ratings, "status_by_note": {}, "total_ratings_kept": 1600}
+    p.vectors = {"enrollment_cohorts": False, "tag_lockstep": False, "viewpoint_adjustment": False}
     f = asyncio.run(detect_coordination(targets, notes, data, p))
     assert f["all_clusters"] and f["all_clusters"][0]["permutation_p_value"] is None
     assert f["vectors"]["baseline_null_model"]["params"]["raters_qualifying"] == 1600

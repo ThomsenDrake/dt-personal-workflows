@@ -1,4 +1,4 @@
-"""Unit tests for _shard_urls probe classification and retry behavior (mocked httpx client)."""
+"""Unit tests for shard probing, retries and snapshot resolution (mocked httpx client)."""
 import asyncio
 import re
 from collections import defaultdict
@@ -7,8 +7,8 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-import worker.workflows.cn_astroturf_mapper as mod
-from worker.workflows.cn_astroturf_mapper import _shard_urls
+import worker.cn.cndata as mod
+from worker.cn.cndata import _shard_urls
 
 TODAY = datetime.now(timezone.utc).date().strftime("%Y/%m/%d")
 YESTERDAY = (datetime.now(timezone.utc).date() - timedelta(days=1)).strftime("%Y/%m/%d")
@@ -294,3 +294,30 @@ def test_download_shard_restarts_when_server_ignores_range(fast_caps, tmp_path):
     out = tmp_path / "shard.zip"
     asyncio.run(mod._download_shard(StreamClient(), "https://cn.test/x.zip", str(out)))
     assert out.read_bytes() == b"abcdef"  # truncated, not appended
+
+
+def test_resolve_snapshot_pins_every_table_to_one_date(fast_caps):
+    router = Router()
+    router.add(re.escape(TODAY) + r"/notes/notes-00000\.zip$", [200])
+    router.add(re.escape(YESTERDAY) + r"/notes/notes-0000[01]\.zip$", [200])
+    router.add(re.escape(YESTERDAY) + r"/noteRatings/ratings-00000\.zip$", [200])
+    router.add(re.escape(YESTERDAY) + r"/noteStatusHistory/noteStatusHistory-00000\.zip$", [200])
+    client = FakeClient(router)
+    plan = asyncio.run(mod.resolve_snapshot(client))
+    assert plan["snapshot_date"] == YESTERDAY
+    assert plan["snapshot_key"] == YESTERDAY.replace("/", "-")
+    for table in ("notes", "ratings", "status"):
+        assert all(YESTERDAY in u for u in plan["tables"][table]["shard_urls"]), table
+    assert plan["tables"]["notes"]["shard_count"] == 2
+    assert plan["tables"]["enrollment"]["shard_count"] == 0
+    assert plan["complete"] is True
+
+
+def test_pinned_date_never_falls_back_to_legacy_single_file(fast_caps):
+    router = Router()
+    router.add(r"/userEnrollment/userEnrollment\.zip$", [200])
+    client = FakeClient(router)
+    diag = {}
+    urls = asyncio.run(_shard_urls(client, mod.CN_TABLES["enrollment"], diag, date_dirs=[TODAY]))
+    assert urls == []
+    assert diag["shard_count"] == 0

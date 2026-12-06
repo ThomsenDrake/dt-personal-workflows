@@ -8,9 +8,8 @@ FROM python:3.12-slim
 WORKDIR /app
 RUN pip install --no-cache-dir uv==0.11.16
 COPY workflows/cn-astroturf-mapper/worker/pyproject.toml workflows/cn-astroturf-mapper/worker/uv.lock ./
-RUN uv export --frozen --no-dev --no-emit-project -o /tmp/requirements.txt \
-    && pip install --no-cache-dir -r /tmp/requirements.txt \
-    && rm /tmp/requirements.txt
+RUN uv export --frozen --no-dev --no-emit-project -o /app/requirements.txt \
+    && pip install --no-cache-dir -r /app/requirements.txt
 COPY workflows/cn-astroturf-mapper/worker/src ./src
 RUN pip install --no-cache-dir --no-deps .
 # Grok Build CLI, only used by handle_source "grok_cli" / "auto" (the default source is x.md).
@@ -19,14 +18,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm ca-c
     && npm install -g @xai-official/grok \
     && rm -rf /var/lib/apt/lists/*
 ENV GROK_BIN=grok
+ARG BWS_VERSION=2.1.0
+ARG BWS_SHA256=ba8233c3a4aee5d43e3c73bbd04d99e9bc5aba13bbbfd06d89b073abe732b860
+RUN python -c "import hashlib, io, os, sys, urllib.request, zipfile; v, s = sys.argv[1:3]; d = urllib.request.urlopen(f'https://github.com/bitwarden/sdk-sm/releases/download/bws-v{v}/bws-x86_64-unknown-linux-gnu-{v}.zip').read(); h = hashlib.sha256(d).hexdigest(); h == s or sys.exit(f'bws checksum mismatch: {h}'); open('/usr/local/bin/bws', 'wb').write(zipfile.ZipFile(io.BytesIO(d)).read('bws')); os.chmod('/usr/local/bin/bws', 0o755)" "$BWS_VERSION" "$BWS_SHA256" \
+    && bws --version
+COPY deploy/docker/cn-astroturf-entrypoint.sh /usr/local/bin/cn-astroturf-entrypoint
 ENV GROK_HOME=/root/.grok
 ENV X_MD_BASE_URL=https://xmd.drake-t.workers.dev
 # Public CN dataset probing: daily snapshots lag ~48h, and the ratings dump has many shards.
 ENV CN_MAX_SHARDS=512
 ENV CN_LOOKBACK_DAYS=10
-# Parquet index, resolution cache, run history and artifacts. Mount a volume here to keep them
-# across container restarts, or set CN_BLOB_CONFIG_JSON to mirror built snapshots to a bucket.
+ENV CN_COMPUTE=mistral_cloud
+ENV CN_COMPUTE_REQUIREMENTS=/app/requirements.txt
 ENV CN_INDEX_DIR=/data/cn-index
 ENV CN_DUCKDB_MEMORY=4GB
 ENV PYTHONPATH=/app/src
-CMD ["python", "-m", "worker.entrypoints.worker"]
+CMD ["cn-astroturf-entrypoint"]

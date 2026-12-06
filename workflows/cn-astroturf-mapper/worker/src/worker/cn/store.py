@@ -86,6 +86,19 @@ async def latest_remote_key() -> Optional[str]:
             return None
 
 
+async def remote_manifest(snapshot_key: str) -> Optional[dict]:
+    cfg = _blob_config()
+    if cfg is None:
+        return None
+    from mistralai.workflows.core.storage.blob_storage import BlobNotFoundError, get_blob_storage
+
+    async with get_blob_storage(cfg) as storage:
+        try:
+            return json.loads(await storage.get_blob(f"snapshots/{snapshot_key}/{idx.MANIFEST}"))
+        except BlobNotFoundError:
+            return None
+
+
 async def download_snapshot(snapshot_key: str, heartbeat=None) -> bool:
     cfg = _blob_config()
     if cfg is None:

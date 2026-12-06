@@ -44,6 +44,7 @@ with temporal_workflow.unsafe.imports_passed_through():
         cn_ingest_table,
         cn_llm_assessment,
         cn_mirror_index,
+        cn_remote_build_index,
         cn_render_report,
         cn_resolve_targets,
         cn_send_alert,
@@ -62,6 +63,12 @@ async def ensure_index(wf, max_age_days: int, force: bool = False, global_cluste
         wf.steps["index"] = f"ready ({st.get('source')})"
         return st
     key = st["snapshot_key"]
+    if st.get("remote"):
+        wf.steps["index"] = f"building {key} on a Mistral Cloud VM"
+        built = await cn_remote_build_index(global_clusters)
+        wf.steps["index"] = f"ready (built {built['snapshot_key']})"
+        return {"ready": True, "snapshot_key": built["snapshot_key"], "source": "built-remote",
+                "manifest": built["manifest"], "warning": built.get("warning")}
     plan = st["plan"]
     wf.steps["index"] = f"building {key}"
     tables = plan.get("tables") or {}

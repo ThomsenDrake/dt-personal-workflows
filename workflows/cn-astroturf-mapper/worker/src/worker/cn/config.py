@@ -100,6 +100,52 @@ def blob_config_json() -> str | None:
     return os.environ.get("CN_BLOB_CONFIG_JSON") or None
 
 
+MISTRAL_CLOUD_SANDBOX_IMAGE = (
+    "europe-west4-docker.pkg.dev/mistral-ci/public/agents-sdk-sandbox:2026.11.19-main-57226-8514d54"
+    "@sha256:72e38105a686c562a97da27d5c95634a1997962feb25be6706a8a84c5dc85084"
+)
+
+
+def remote_compute() -> bool:
+    return env_str("CN_COMPUTE", "local").strip().lower() == "mistral_cloud"
+
+
+def compute_api_url() -> str:
+    return env_str("CN_COMPUTE_API_URL", "https://api.cloud.mistral.ai").rstrip("/")
+
+
+def compute_image() -> str:
+    return env_str("CN_COMPUTE_IMAGE", MISTRAL_CLOUD_SANDBOX_IMAGE)
+
+
+def compute_instance_type() -> str:
+    return env_str("CN_COMPUTE_INSTANCE_TYPE", "3xlarge")
+
+
+def compute_region() -> str:
+    return env_str("CN_COMPUTE_REGION", "nl-north-1")
+
+
+def compute_ttl_seconds() -> int:
+    return max(3600, env_int("CN_COMPUTE_TTL_SECONDS", 13 * 3600))
+
+
+def compute_requirements() -> str:
+    return env_str("CN_COMPUTE_REQUIREMENTS", "/app/requirements.txt")
+
+
+def compute_duckdb_memory() -> str:
+    return env_str("CN_COMPUTE_DUCKDB_MEMORY", "16GB")
+
+
+def compute_duckdb_threads() -> int:
+    return env_int("CN_COMPUTE_DUCKDB_THREADS", 4)
+
+
+def compute_poll_seconds() -> float:
+    return env_float("CN_COMPUTE_POLL_SECONDS", 30.0)
+
+
 def alert_webhook_url() -> str | None:
     return os.environ.get("CN_ALERT_WEBHOOK_URL") or os.environ.get("cn_alert_webhook_url") or None
 

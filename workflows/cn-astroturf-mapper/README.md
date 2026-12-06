@@ -33,7 +33,7 @@ flowchart LR
 - **The dataset is downloaded once a day, not once per run.** `cn-index-ingest` fetches every shard of one snapshot date (notes, ratings, status history, enrollment never mix days), converts it with DuckDB to Parquet, and partitions ratings by note and by rater, sorted by key inside each bucket so Parquet row-group statistics can skip data. An audit no longer re-streams ~184M ratings twice per run, but it is not a point lookup: with thousands of target raters, rater histories touch every `ratings_by_rater` bucket, and control sets touch most `ratings_by_note` buckets. If no index is ready, the mapper builds one inline first. `index_max_age_days` (default 3) lets an audit use a slightly older local snapshot instead of rebuilding.
 - **Durable, resumable ingest.** Each shard is converted to its own checkpoint file; a retried ingest skips finished shards and resumes a partly downloaded zip with a Range request. Downloads heartbeat as bytes arrive. Downloads and DuckDB conversions share worker-wide limits across all tables (`CN_DOWNLOAD_CONCURRENCY`, default 4; `CN_CONVERT_CONCURRENCY`, default 1). A shard listing that stops early on a transient error fails the run instead of building a partial index. Finalize writes a new `build-<timestamp>/` directory and swaps `manifest.json` atomically, so a forced rebuild never deletes files a running audit is reading.
 - **Full findings by reference, a bounded preview inline.** Temporal limits each payload to 2 MB, so the complete findings never travel through workflow history. `cn_analyze` stores them losslessly (participant IDs interned once, each cluster stored once, gzip; about 4–6× smaller than raw JSON) under `findings/<run_id>.json.gz` in `CN_INDEX_DIR`, and in the bucket when `CN_BLOB_CONFIG_JSON` is set. The result carries `full_findings`: the storage key, the sha256 of the canonical findings, and sizes. `examples/fetch_findings.py` loads them back and checks the hash. The markdown report is rendered from the full findings. `findings` in the result is only a preview trimmed to about 1 MB: per-handle entries carry cluster IDs only, long ID lists keep a `*_count`, and member lists and row counts shrink until it fits (`findings.result_trim` says how far).
-- **One worker per run.** File-dependent steps (index, resolution cache, artifacts, Grok CLI login) run in one sticky worker session, so the files one step writes are on the disk the next step reads. Set `CN_BLOB_CONFIG_JSON` to mirror built snapshots to a bucket so any worker can reuse them; otherwise mount a volume at `CN_INDEX_DIR`.
+- **One worker per run.** File-dependent steps (index, resolution cache, artifacts, Grok CLI login) run in one sticky worker session, so the files one step writes are on the disk the next step reads. Set `CN_BLOB_CONFIG_JSON` to mirror built snapshots to a bucket so any worker can reuse them; otherwise mount a volume at `CN_INDEX_DIR`. With `CN_COMPUTE=mistral_cloud` (the managed image), the index build and the analysis each run on their own Mistral Cloud VM and the bucket is required: see Deploy.
 
 ## Scoring: compared with matched controls
 
@@ -158,13 +158,17 @@ workflows/cn-astroturf-mapper/
     src/worker/cn/
       cndata.py                      # snapshot discovery, shard probing, downloads
       index.py                       # DuckDB/Parquet index: ingest, finalize, global clusters, queries
-      store.py                       # optional blob mirror of built snapshots
+      store.py                       # bucket: snapshots, findings, run history
       sources.py, grok_login.py      # handle resolution, ID validation, cache; Grok login
       detectors.py, graph.py         # detectors; exact / MinHash LSH similarity graph
       viewpoint.py, scoring.py       # matrix factorization; control calibration
       analysis.py                    # all detectors over one data bundle
       report.py, history.py          # LLM prompt + citation checks, markdown; run history, alerts
       evaluation.py                  # synthetic worlds with planted campaigns
+      compute.py                     # runs the index build and the analysis on Mistral Cloud VMs
+    src/worker/entrypoints/
+      worker.py                      # the worker
+      compute_job.py                 # what a compute VM runs
     tests/                           # unit, index, eval gate, end-to-end on a local Temporal server
   examples/  run_execution.py, run_eval.py, sample_input.json, sample_watch_input.json
   skill/SKILL.md
@@ -178,21 +182,22 @@ workflows/cn-astroturf-mapper/
 4. Worker: `mistral dev` from the repo root, or `PYTHONPATH=src uv run python -m worker.entrypoints.worker`.
 5. Quality table: `uv run python ../examples/run_eval.py`.
 
-## Deploy (managed deployment)
+## Deploy (managed deployment, heavy steps on Mistral Cloud VMs)
 
-- github_url `https://github.com/ThomsenDrake/dt-personal-workflows`, a commit SHA on `main`, deployment `cn-astroturf-mapper-worker`, dockerfile `deploy/docker/Dockerfile.cn-astroturf-mapper` (installs from `uv.lock`).
-- Secrets: `x_md_api_key` → `X_MD_API_KEY`; optional `XAI_API_KEY`; optional `CN_ALERT_WEBHOOK_URL` (Slack-compatible incoming webhook) for `cn-astroturf-watch`.
-- Storage: mount a volume at `CN_INDEX_DIR` (default `/data/cn-index` in the image; the ratings index needs several GB), or set `CN_BLOB_CONFIG_JSON` to a Workflows SDK `BlobStorageConfig` (for example `{"storage_provider": "gcs", "bucket_id": "...", "prefix": "cn-index"}`) and add the provider client to the image (`mistralai[workflow_payload_offloading_gcs]`, `_s3` or `_azure`).
+A managed worker is too small for the index: one ingest was OOM-killed converting ratings shards, the snapshot-wide cluster build needs about 12 GB of RAM, and the built index takes about 13 GB of disk that a managed worker does not have. So the image sets `CN_COMPUTE=mistral_cloud`: the managed worker orchestrates, resolves handles and calls the LLM, and the two heavy steps each run on a Mistral Cloud VM that it creates as its own service account:
+
+| step | activity | on the VM |
+| --- | --- | --- |
+| index build | `cn_remote_build_index` | downloads and converts every shard, finalizes, builds the global clusters, uploads the snapshot to the bucket |
+| analysis | `cn_analyze` | downloads the snapshot from the bucket, runs the detectors and controls, stores the full findings in the bucket |
+
+`worker.cn.compute` uploads the worker source, the locked requirements and a `uv` binary, writes the job and the `CN_*` settings (mode 600), and runs `python -m worker.entrypoints.compute_job` in the background on Python 3.12. The activity heartbeats the job's progress; a retried attempt follows the same VM instead of starting over. The VM is deleted when the job ends, fails or is cancelled, and Mistral Cloud deletes it after `CN_COMPUTE_TTL_SECONDS` (13 h) in any case. The VM gets the `CN_*` settings only, never the Bitwarden token or a Mistral credential. `cn_index_status` only reads the bucket's `latest.json` and manifest: the managed worker never downloads the index.
+
+- github_url `https://github.com/ThomsenDrake/dt-personal-workflows`, a commit SHA, deployment `cn-astroturf-mapper-worker`, dockerfile `deploy/docker/Dockerfile.cn-astroturf-mapper` (installs from `uv.lock`).
+- Service account role: `cloud_user` (Mistral Cloud User), to create the VMs. Studio grants it only when the deployer holds it.
+- Secret: one workspace secret holding a Bitwarden Secrets Manager machine-account token, bound as `BWS_ACCESS_TOKEN`. The image starts the worker through `bws run`, which loads every secret the machine account can read as env vars (named by their keys) and removes the token from the worker's environment. Bind `BWS_PROJECT_ID` too to read one project only, and `BWS_SERVER_URL` for an EU account (`https://vault.bitwarden.eu`).
+- In the Bitwarden project: `X_MD_API_KEY`; `CN_BLOB_CONFIG_JSON`; optional `XAI_API_KEY` and `CN_ALERT_WEBHOOK_URL` (Slack-compatible incoming webhook) for `cn-astroturf-watch`. Do not add `MISTRAL_API_KEY`: a managed worker authenticates with its service account.
+- `CN_BLOB_CONFIG_JSON` is a Workflows SDK `BlobStorageConfig`. For a Cloudflare R2 bucket, with an R2 API token scoped to that bucket (Object Read & Write): `{"storage_provider": "s3", "bucket_name": "cn-astroturf-index", "prefix": "cn-index", "endpoint_url": "https://<account id>.r2.cloudflarestorage.com", "region_name": "auto", "aws_access_key_id": "...", "aws_secret_access_key": "..."}`. Run history, watch alert state and full findings live there too. A lifecycle rule deleting `cn-index/snapshots/` after 7 days keeps old snapshots from piling up.
+- VM size: `CN_COMPUTE_INSTANCE_TYPE` (default `3xlarge`, 24 vCPU / 32 GB), `CN_COMPUTE_REGION` (`nl-north-1`), `CN_COMPUTE_DUCKDB_MEMORY` (`16GB`), `CN_COMPUTE_DUCKDB_THREADS` (`4`). Unset `CN_COMPUTE` (or set it to `local`) to run everything on the worker itself, as in local development.
 - Schedules (Studio → Workflows → Schedules, or `POST /v1/workflows/{id}/schedules`): `cn-index-ingest` daily; `cn-astroturf-watch` daily an hour later with your watchlist and overlap policy Skip.
-- Tuning: `CN_DUCKDB_MEMORY`, `CN_DUCKDB_THREADS`, `CN_BUCKETS`, `CN_DOWNLOAD_CONCURRENCY`, `CN_GLOBAL_CLUSTERS` and the `CN_GLOBAL_*` knobs (see `.env.example`).
-
-## Deploy (self-hosted worker, secrets from Bitwarden)
-
-A managed worker is too small for the index: one ingest was OOM-killed converting ratings shards, the snapshot-wide cluster build needs about 12 GB of RAM, and the built index takes about 13 GB of disk that a managed worker loses on every restart. Run the worker on a machine with at least 8 vCPU, 32 GB RAM and 100 GB of persistent disk instead.
-
-1. In Bitwarden Secrets Manager, create a project with two secrets whose keys are the env var names: `MISTRAL_API_KEY` (a workspace API key for the worker) and `X_MD_API_KEY`. Create a machine account with read access to that project only, and an access token for it.
-2. On the machine: clone the repository, `cd workflows/cn-astroturf-mapper/worker && uv sync --frozen --no-dev`, and install the [`bws` CLI](https://github.com/bitwarden/sdk-sm/releases) (check its sha256 against the release's checksum file).
-3. Write the access token to `/etc/cn-worker/bws-token` (directory mode 700, file mode 600).
-4. Start it: `BWS_PROJECT_ID=<project id> deploy/selfhosted/run-cn-astroturf-worker.sh`. `bws run` injects the project's secrets as env vars and removes the access token from the worker's environment. Defaults: deployment `cn-astroturf-mapper-vm`, `CN_INDEX_DIR=/data/cn-index`, `CN_DUCKDB_MEMORY=16GB`, `CN_DUCKDB_THREADS=4`, `X_MD_BASE_URL=https://xmd.drake-t.workers.dev`; override any of them in the environment.
-
-Stop the managed `cn-astroturf-mapper-worker` deployment while this one runs: two active deployments registering the same workflows make every execution need an explicit `deployment_name`. Revoke the machine-account token in Bitwarden to cut the worker off.
+- Tuning: `CN_DUCKDB_MEMORY`, `CN_DUCKDB_THREADS`, `CN_BUCKETS`, `CN_DOWNLOAD_CONCURRENCY`, `CN_GLOBAL_CLUSTERS` and the `CN_GLOBAL_*` knobs (see `.env.example`); the `CN_*` ones reach the VMs.

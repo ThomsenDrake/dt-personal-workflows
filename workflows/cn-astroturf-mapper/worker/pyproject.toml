@@ -5,6 +5,8 @@ description = "Mistral Workflows worker for the X Community Notes astroturf mapp
 requires-python = ">=3.12"
 dependencies = [
     "mistralai-workflows[mistralai]>=3.10.0,<4",
+    "mistralai[workflow-payload-offloading-s3]>=3.11.0,<4",
+    "koyeb-sdk>=1.7.0,<2",
     "opentelemetry-api>=1.45,<1.46",
     "opentelemetry-sdk>=1.45,<1.46",
     "opentelemetry-proto>=1.45,<1.46",

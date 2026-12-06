@@ -18,7 +18,7 @@ import httpx
 import mistralai.workflows as workflows
 import mistralai.workflows.plugins.mistralai as workflows_mistralai
 
-from worker.cn import cndata, config, grok_login, history, report, sources, store
+from worker.cn import cndata, compute, config, grok_login, history, report, sources, store
 from worker.cn import index as idx
 from worker.cn.analysis import ControlSet, DataBundle, analyze, known_finding_ids
 from worker.cn.models import AstroturfMapperInput, CampaignAssessment, vector_enabled
@@ -42,6 +42,15 @@ async def _blocking(fn, *args, label: str = "", interval: float = 30.0):
         if done:
             return task.result()
         _heartbeat({"step": label, "at": datetime.now(timezone.utc).isoformat()})
+
+
+def _heartbeat_details() -> Optional[list]:
+    try:
+        from temporalio import activity
+
+        return list(activity.info().heartbeat_details or [])
+    except Exception:
+        return None
 
 
 def _artifact_dir(run_id: str) -> str:
@@ -83,7 +92,10 @@ async def cn_index_status(max_age_days: int = 3, force: bool = False) -> dict:
 
     Order: the newest remote snapshot if already built locally, or in blob storage; else the newest
     local snapshot when it is at most max_age_days old; else a build plan for the newest remote
-    snapshot; else (remote unreachable) any local snapshot, with a warning."""
+    snapshot; else (remote unreachable) any local snapshot, with a warning. With
+    CN_COMPUTE=mistral_cloud the worker keeps no index: see _remote_index_status."""
+    if config.remote_compute():
+        return await _remote_index_status(max_age_days, force)
     local = idx.ready_snapshots()
     newest_local = local[0] if local else None
     remote_error = None
@@ -119,6 +131,44 @@ async def cn_index_status(max_age_days: int = 3, force: bool = False) -> dict:
                 "warning": f"Community Notes data unreachable ({remote_error or 'no snapshot found'}); using index snapshot {newest_local['snapshot_key']}"}
     raise RuntimeError("no Community Notes snapshot reachable and no local index: check CN_DATA_BASE / CN_LOOKBACK_DAYS"
                        + (f" ({remote_error})" if remote_error else ""))
+
+
+async def _remote_index_status(max_age_days: int, force: bool) -> dict:
+    """The snapshot in the bucket when it is the newest one or at most max_age_days old, else
+    {"ready": False, "remote": True}: build it on a compute VM. Nothing is downloaded here."""
+    if not store.enabled():
+        raise RuntimeError("CN_COMPUTE=mistral_cloud needs CN_BLOB_CONFIG_JSON: compute VMs keep the index in the bucket")
+    key = None
+    remote_error = None
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            dd = await cndata.latest_snapshot_date(client)
+            key = dd.replace("/", "-") if dd else None
+    except httpx.HTTPError as e:
+        remote_error = str(e)
+    stored = await store.latest_remote_key()
+    if stored and not force:
+        age = _snapshot_age_days(stored)
+        if stored == key or key is None or (age is not None and age <= max_age_days):
+            manifest = await store.remote_manifest(stored)
+            if manifest:
+                out = {"ready": True, "snapshot_key": stored, "source": "blob", "manifest": _manifest_brief(manifest)}
+                if key is None:
+                    out["warning"] = (f"Community Notes data unreachable ({remote_error or 'no snapshot found'}); "
+                                      f"using index snapshot {stored}")
+                elif stored != key:
+                    out.update(age_days=age, warning=f"using index snapshot {stored} ({age} days old); newest available is {key}")
+                return out
+    if key is None:
+        raise RuntimeError("no Community Notes snapshot reachable and none in the bucket: check CN_DATA_BASE / CN_LOOKBACK_DAYS"
+                           + (f" ({remote_error})" if remote_error else ""))
+    return {"ready": False, "remote": True, "snapshot_key": key}
+
+
+@workflows.activity(start_to_close_timeout=timedelta(hours=11), retry_policy_max_attempts=2, heartbeat_timeout=HEARTBEAT)
+async def cn_remote_build_index(global_clusters: bool = True) -> dict:
+    """Build the newest snapshot on a Mistral Cloud VM and upload it to the bucket."""
+    return await compute.run_job("build_index", {"global_clusters": global_clusters}, _heartbeat, _heartbeat_details())
 
 
 def _manifest_brief(m: Optional[dict]) -> dict:
@@ -330,9 +380,24 @@ def _analyze_sync(p: AstroturfMapperInput, snapshot_key: str, run_id: str, histo
     }
 
 
-@workflows.activity(start_to_close_timeout=timedelta(hours=3), retry_policy_max_attempts=2,
+async def _analyze_remote(p: AstroturfMapperInput, snapshot_key: str, run_id: str, history_namespace: str) -> dict:
+    adir = _artifact_dir(run_id)
+    with open(os.path.join(adir, "targets.json")) as f:
+        targets = json.load(f)
+    args = {"p": p.model_dump(mode="json"), "snapshot_key": snapshot_key, "run_id": run_id,
+            "history_namespace": history_namespace, "targets": targets}
+    res = await compute.run_job("analyze", args, _heartbeat, _heartbeat_details())
+    _write_json(os.path.join(adir, "history_pending.json"), res.pop("history_pending"))
+    res["data_sources"]["artifact_dir"] = adir
+    res["full_findings"]["local_path"] = None
+    return res
+
+
+@workflows.activity(start_to_close_timeout=timedelta(hours=4), retry_policy_max_attempts=2,
                     sticky_to_worker=True, heartbeat_timeout=HEARTBEAT)
 async def cn_analyze(p: AstroturfMapperInput, snapshot_key: str, run_id: str, history_namespace: str = "adhoc") -> dict:
+    if config.remote_compute():
+        return await _analyze_remote(p, snapshot_key, run_id, history_namespace)
     return await _blocking(_analyze_sync, p, snapshot_key, run_id, history_namespace, label="analyze")
 
 

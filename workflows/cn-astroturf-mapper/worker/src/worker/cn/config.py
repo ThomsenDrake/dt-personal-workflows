@@ -157,6 +157,14 @@ def x_md_base_url() -> str:
     return env_str("X_MD_BASE_URL", X_MD_DEFAULT_BASE)
 
 
+def x_md_retry_attempts() -> int:
+    return max(1, env_int("CN_XMD_RETRY_ATTEMPTS", 4))
+
+
+def x_md_retry_max_seconds() -> float:
+    return env_float("CN_XMD_RETRY_MAX_SECONDS", 60.0)
+
+
 def x_md_api_key() -> str | None:
     return os.environ.get("X_MD_API_KEY") or os.environ.get("x_md_api_key") or None
 

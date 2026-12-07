@@ -427,26 +427,42 @@ def find_direction_clusters(rater_note_dir: dict, min_overlap: float, min_cluste
 
 
 def find_enrollment_cohorts(enrollment_rows: list, min_cohort_size: int = 10, max_rows: int = 200,
-                            cross_handle_ids: Optional[set] = None, lockstep_ids: Optional[set] = None) -> dict:
+                            cross_handle_ids: Optional[set] = None, lockstep_ids: Optional[set] = None,
+                            day_basis: str = "account_creation", max_p_value: Optional[float] = None) -> dict:
     """V3: group target-note raters by UTC account-creation day (createdAtMillis).
 
     Days with >= min_cohort_size target-note raters are flagged as sockpuppet-cohort
     candidates; rows cross-reference members against the V1/V2 flagged sets.
     Pseudonymous participant IDs only. (The public CN dataset has NO rater geo field,
     so geo-based claims are not testable from it — enrollment cohorts are the proxy.)
+
+    day_basis="first_rating" groups raters by the day of their first rating instead, for snapshots
+    that publish no creation time. With max_p_value, a day is flagged only when its size is
+    improbable under a Poisson model of that month's average day (spreading the month's starts
+    evenly), so steady growth does not flag every busy day.
     """
     by_day = defaultdict(list)
     for row in enrollment_rows:
         ts = row.get("createdAtMillis") or 0
         day = datetime.fromtimestamp(ts / 1000, tz=timezone.utc).strftime("%Y-%m-%d") if ts else "unknown"
         by_day[day].append(row.get("participantId"))
+    per_month: dict = defaultdict(int)
+    for day, members in by_day.items():
+        if day != "unknown":
+            per_month[day[:7]] += len(set(members))
     rows = []
     for day, members in sorted(by_day.items()):
         members = sorted(set(members))
-        if len(members) >= min_cohort_size:
+        p_value = None
+        if max_p_value is not None and day != "unknown":
+            first = datetime.strptime(day[:7] + "-01", "%Y-%m-%d")
+            nxt = datetime(first.year + (first.month == 12), first.month % 12 + 1, 1)
+            p_value = poisson_sf(len(members), per_month[day[:7]] / (nxt - first).days)
+        if len(members) >= min_cohort_size and (max_p_value is None or (p_value is not None and p_value <= max_p_value)):
             rows.append({
                 "creation_day_utc": day,
                 "cohort_size": len(members),
+                **({"p_value": p_value} if p_value is not None else {}),
                 "member_participant_ids": members[:max_rows],  # pseudonymous ONLY
                 # None (not 0) when the V1/V2 vector is disabled: unknown, not "zero members"
                 "members_in_cross_handle_map": len(set(members) & cross_handle_ids) if cross_handle_ids is not None else None,
@@ -454,7 +470,8 @@ def find_enrollment_cohorts(enrollment_rows: list, min_cohort_size: int = 10, ma
             })
     rows.sort(key=lambda r: -r["cohort_size"])
     return {
-        "params": {"min_cohort_size": min_cohort_size, "max_rows": max_rows},
+        "params": {"min_cohort_size": min_cohort_size, "max_rows": max_rows, "day_basis": day_basis,
+                   "max_p_value": max_p_value},
         "summary": {
             "raters_with_enrollment": sum(len(v) for v in by_day.values()),
             "creation_days_seen": len(by_day),

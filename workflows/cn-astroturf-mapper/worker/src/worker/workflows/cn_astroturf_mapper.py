@@ -16,8 +16,9 @@ Workflows
 cn-astroturf-mapper  one audit of the given handles
 cn-index-ingest      builds the daily Parquet index of the public dataset (schedule it daily)
 cn-astroturf-watch   re-audits a watchlist, diffs against the previous run, posts alerts
+cn-claim-check       checks a brigading claim: one-sided rater groups, recurrence, authenticity, comparisons
 
-All three run their file-dependent steps in one sticky worker session: the index, the resolution
+All four run their file-dependent steps in one sticky worker session: the index, the resolution
 cache, run artifacts and the Grok CLI login live on that worker's disk (CN_INDEX_DIR), optionally
 mirrored to blob storage (CN_BLOB_CONFIG_JSON) so other workers can reuse a build.
 """
@@ -31,12 +32,14 @@ import mistralai.workflows as workflows
 from temporalio import workflow as temporal_workflow
 
 with temporal_workflow.unsafe.imports_passed_through():
-    from worker.cn import report
+    from worker.cn import claimcheck, report
     from worker.cn.grok_login import public_grok_auth
-    from worker.cn.models import AstroturfMapperInput, GrokDeviceLoginInput, IndexIngestInput, WatchInput
+    from worker.cn.models import AstroturfMapperInput, ClaimCheckInput, GrokDeviceLoginInput, IndexIngestInput, WatchInput
     from worker.workflows.activities import (
         cn_analyze,
         cn_build_global_clusters,
+        cn_claim_check,
+        cn_claim_report,
         cn_commit_history,
         cn_commit_watch,
         cn_finalize_index,
@@ -253,3 +256,54 @@ class CnAstroturfWatch(workflows.InteractiveWorkflow):
         p = AstroturfMapperInput(**{**payload.params, "target_handles": payload.watchlist})
         result = await run_audit(self, p, watch=payload)
         return {**result, "workflow": "cn-astroturf-watch"}
+
+
+@workflows.workflow.define(
+    name="cn-claim-check",
+    workflow_display_name="CN Claim Check",
+    workflow_description=(
+        "Checks a claim of Community Notes brigading against X's public Community Notes data: builds the "
+        "one-sided rater groups on the claimed target accounts, measures how they recur on every account (with a "
+        "leave-one-out rebuild), whether their accounts look authentic (start dates, standing, breadth, speed) and "
+        "how their imbalance compares with other accounts, then gives a fixed verdict per check. Counts only; "
+        "pseudonymous participant IDs never leave the worker."
+    ),
+    execution_timeout=timedelta(hours=12),
+)
+class CnClaimCheck:
+    def __init__(self):
+        self.steps = {k: "pending" for k in ("index", "resolve_targets", "check", "report")}
+
+    @workflows.workflow.query(name="get_steps")
+    def get_steps(self) -> dict:
+        return self.steps
+
+    @workflows.workflow.entrypoint
+    async def run(self, payload: ClaimCheckInput) -> dict:
+        run_id = workflows.get_execution_id() or "local"
+        session = await workflows.get_sticky_worker_session()
+        async with workflows.run_sticky_worker_session(session):
+            snap = await ensure_index(self, payload.index_max_age_days)
+            self.steps["resolve_targets"] = "running"
+            await cn_resolve_targets(payload.resolver_input(), run_id)
+            self.steps["resolve_targets"] = "done"
+            self.steps["check"] = "running"
+            res = await cn_claim_check(payload, snap["snapshot_key"], run_id)
+            self.steps["check"] = "done"
+            self.steps["report"] = "running"
+            rep = await cn_claim_report(res, payload)
+            self.steps["report"] = "done"
+        warnings = [w for w in [snap.get("warning")] if w] + res["warnings"]
+        return {
+            "workflow": "cn-claim-check",
+            "params": payload.model_dump(),
+            "run_id": run_id,
+            "index": {k: snap.get(k) for k in ("snapshot_key", "source", "age_days")},
+            "targets": res["targets"],
+            "warnings": warnings,
+            "verdicts": res["verdicts"],
+            "summary": rep["summary"],
+            "findings": res["findings"],
+            "report_markdown": rep["report_markdown"],
+            "disclaimer": claimcheck.DISCLAIMER,
+        }

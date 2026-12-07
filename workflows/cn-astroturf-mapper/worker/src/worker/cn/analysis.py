@@ -39,6 +39,7 @@ class DataBundle:
     ratings_available: bool = True
     status_available: bool = True
     enrollment_available: bool = True
+    rater_first_rating: dict = field(default_factory=dict)
 
 
 def _cap(rows: list, n: int) -> list:
@@ -140,22 +141,26 @@ def analyze(bundle: DataBundle, p: AstroturfMapperInput) -> dict:
         vectors["direction_lockstep"] = v2
 
     enrollment_rows = []
+    by_creation = bundle.enrollment_available and bundle.enrollment_has_creation_time
     for pid in rater_notes:
-        e = bundle.enrollment.get(pid) or {}
-        if e.get("createdAtMillis"):
-            enrollment_rows.append({"participantId": pid, "createdAtMillis": int(e["createdAtMillis"])})
-    v3_usable = bundle.enrollment_available and bundle.enrollment_has_creation_time
+        if by_creation:
+            ms = (bundle.enrollment.get(pid) or {}).get("createdAtMillis")
+        else:
+            ms = bundle.rater_first_rating.get(pid)
+        if ms:
+            enrollment_rows.append({"participantId": pid, "createdAtMillis": int(ms)})
+    v3_usable = by_creation or bool(bundle.rater_first_rating)
     if vector_enabled(p, "enrollment_cohorts"):
         if v3_usable:
             vectors["enrollment_cohorts"] = d.find_enrollment_cohorts(
                 enrollment_rows, p.enrollment_cohort_min_size, max_rows,
-                cross_handle_ids=v1_flagged_full, lockstep_ids=v2_flagged_full)
+                cross_handle_ids=v1_flagged_full, lockstep_ids=v2_flagged_full,
+                **({} if by_creation else {"day_basis": "first_rating", "max_p_value": p.enrollment_cohort_max_p_value}))
         else:
             vectors["enrollment_cohorts"] = {
                 "unavailable": True,
                 "reason": ("userEnrollment source unavailable" if not bundle.enrollment_available else
-                           "this snapshot publishes no account-creation time (only timestampOfLastStateChange, "
-                           "which follows scorer runs); cohorts would be scorer-batch artifacts, so V3 is off"),
+                           "this snapshot publishes no account-creation time and first-rating dates were not loaded"),
                 "summary": {"cohorts_flagged": None, "largest_cohort_size": None},
                 "rows": [],
             }
@@ -264,7 +269,12 @@ def analyze(bundle: DataBundle, p: AstroturfMapperInput) -> dict:
     day_sizes = defaultdict(int)
     for day in enroll_day.values():
         day_sizes[day] += 1
-    flagged_days = {day for day, s in day_sizes.items() if s >= p.enrollment_cohort_min_size} if v3_usable else set()
+    if by_creation:
+        flagged_days = {day for day, s in day_sizes.items() if s >= p.enrollment_cohort_min_size}
+    elif v3_usable and vector_enabled(p, "enrollment_cohorts"):
+        flagged_days = {r["creation_day_utc"] for r in vectors["enrollment_cohorts"]["rows"]}
+    else:
+        flagged_days = set()
 
     handle_notes = defaultdict(list)
     for n in notes:

@@ -308,12 +308,14 @@ def test_remote_compute_mode_end_to_end(tmp_path, monkeypatch):
         ingest = await _exec(client, "cn-index-ingest", {})
         again = await _exec(client, "cn-index-ingest", {})
         mapper = await _exec(client, "cn-astroturf-mapper", {"target_handles": ["@target0"], "null_permutations": 20})
-        return ingest, again, mapper
+        claim = await _exec(client, "cn-claim-check", {"group_handles": ["target0"], "control_sets": 2,
+                                                       "batch_null_draws": 5, "write_summary": False})
+        return ingest, again, mapper, claim
 
     import test_workflows_e2e
 
     monkeypatch.setattr(test_workflows_e2e, "ACTIVITIES", acts)
-    ingest, again, mapper = asyncio.run(_run(flow))
+    ingest, again, mapper, claim = asyncio.run(_run(flow))
 
     assert ingest["source"] == "built-remote"
     assert ingest["manifest"]["rows"]["ratings"] > 0
@@ -323,7 +325,8 @@ def test_remote_compute_mode_end_to_end(tmp_path, monkeypatch):
     assert json.loads(bucket.blobs["cn-index/latest.json"])["snapshot_key"] == key
     assert f"cn-index/snapshots/{key}/manifest.json" in bucket.blobs
 
-    assert [m.state["name"].split("-")[1] for m in vms.machines] == ["build", "analyze"]
+    assert [m.state["name"].split("-")[1] for m in vms.machines][:2] == ["build", "analyze"]
+    assert len(vms.machines) == 3 and json.loads(vms.machines[2].files[compute.JOB_FILE])["job"] == "claim_check"
     assert all(m.deleted for m in vms.machines)
     os.environ["CN_INDEX_DIR"] = str(worker_dir)
     assert idx.ready_snapshots() == [], "the managed worker never holds the index"
@@ -337,6 +340,9 @@ def test_remote_compute_mode_end_to_end(tmp_path, monkeypatch):
     assert "clusters" in full["per_handle"]["target0"]
     assert "Community Notes coordination map" in mapper["report_markdown"]
     assert any(k.startswith("cn-index/runs/adhoc/") for k in bucket.blobs), "run history is committed to the bucket"
+    assert claim["index"]["source"] == "blob"
+    assert claim["findings"]["coverage"]["target0"]["notes"] > 0
+    assert claim["summary"]["source"] == "generated from the verdict table"
     analyze_job = json.loads(vms.machines[1].files[compute.JOB_FILE])
     assert analyze_job["args"]["targets"][0]["tweet_ids"], "the resolved post IDs travel to the VM"
 

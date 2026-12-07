@@ -99,6 +99,18 @@ Summarize for the user from `result`:
   sha256). If the user needs every cluster member or ID, point them to `full_findings`.
 - Always end with `result.disclaimer`.
 
+## Checking a specific claim
+
+When the user quotes a claim of brigading ("about 500 accounts rate notes against X 53-to-1"), run
+`cn-claim-check` on the same deployment instead of the mapper. Input: `group_handles` (the claim's
+targets), optional `test_handles` (other accounts to measure the groups on), `comparison_sets`
+(named sets of other accounts, so the imbalance can be compared), `claim_text`, and `claim` with
+only the numbers the claim states (`group_size`, `agreement_pct`, `helpful_ratio`,
+`unconnected_helpful_pct`, `present_on`). See `examples/sample_claim_input.json`. Report the
+`verdicts` table (each `consistent`, `not consistent` or `not tested`), then `summary.text`, and
+list `warnings` (handles that could not be resolved). Counts only: never ask for or report rater
+IDs. Always end with `result.disclaimer`.
+
 ## Watchlist and daily index
 
 When the user wants ongoing monitoring:

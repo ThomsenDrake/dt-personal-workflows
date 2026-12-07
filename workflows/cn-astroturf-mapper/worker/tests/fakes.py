@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import httpx
 
 from worker.cn import index as idx
-from worker.cn.evaluation import CampaignSpec, synth_world
+from worker.cn.evaluation import CampaignSpec, WorldSpec, synth_world
 
 CN_BASE = "https://cn.test/data"
 XMD_BASE = "https://xmd.test"
@@ -29,8 +29,8 @@ def _zip(name: str, header: list, rows: list) -> bytes:
     return out.getvalue()
 
 
-def world_files(seed: int = 1, campaign: bool = True, ratings_shards: int = 2):
-    bundle, truth = synth_world(seed, None, CampaignSpec() if campaign else None)
+def world_files(seed: int = 1, campaign: bool = True, ratings_shards: int = 2, targets: int = 1):
+    bundle, truth = synth_world(seed, WorldSpec(targets=targets), CampaignSpec() if campaign else None)
     controls = bundle.controls[bundle.targets[0]["handle"]]
     notes = list({n["noteId"]: n for n in list(bundle.notes) + [n for cs in controls for n in cs.notes]}.values())
     rbn = dict(bundle.ratings_by_note)

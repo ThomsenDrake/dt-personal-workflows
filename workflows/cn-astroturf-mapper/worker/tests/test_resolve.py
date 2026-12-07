@@ -5,6 +5,7 @@ import os
 import pytest
 
 from worker.cn.grok_login import parse_device_login_output as _parse_device_login_output
+from worker.cn import sources as sources_mod
 from worker.cn.models import AstroturfMapperInput
 from worker.cn.sources import (
     _extract_status_ids,
@@ -126,14 +127,57 @@ def test_xmd_401_degrades_to_actionable_warning_not_raise():
     assert "401" in entry["warning"] and "X_MD_API_KEY" in entry["warning"]
 
 
-def test_xmd_5xx_and_other_4xx_degrade_to_warning():
+def test_xmd_5xx_and_other_4xx_degrade_to_warning(monkeypatch):
+    monkeypatch.setenv("CN_XMD_RETRY_ATTEMPTS", "1")
     for status in (500, 503, 400, 403, 404):
         entry = asyncio.run(_resolve_handle_xmd(_FakeClient([_FakeResp(status)]), "hasanthehun", "2026-08-19", _xmd_input()))
         assert entry["tweet_ids"] == []
         assert str(status) in entry["warning"] or status in (403, 404)
 
 
-def test_xmd_5xx_warning_includes_error_body_snippet():
+def _no_sleep(monkeypatch):
+    waits = []
+
+    async def fake_sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(sources_mod.asyncio, "sleep", fake_sleep)
+    return waits
+
+
+def test_xmd_503_is_retried_honouring_retry_after_then_succeeds(monkeypatch):
+    waits = _no_sleep(monkeypatch)
+    ok = _FakeResp(200, {"posts": [{"id": "7"}], "meta": {"truncated": False}})
+    client = _FakeClient([_FakeResp(503, headers={"Retry-After": "12"}), _FakeResp(502), ok])
+    entry = asyncio.run(_resolve_handle_xmd(client, "hasanthehun", "2026-08-19", _xmd_input()))
+    assert entry["tweet_ids"] == ["7"]
+    assert "warning" not in entry
+    assert waits == [12.0, 10.0]
+    assert len(client.requests) == 3
+
+
+def test_xmd_503_gives_up_after_the_configured_attempts(monkeypatch):
+    monkeypatch.setenv("CN_XMD_RETRY_ATTEMPTS", "3")
+    monkeypatch.setenv("CN_XMD_RETRY_MAX_SECONDS", "30")
+    waits = _no_sleep(monkeypatch)
+    client = _FakeClient([_FakeResp(503, headers={"Retry-After": "600"})] * 3)
+    entry = asyncio.run(_resolve_handle_xmd(client, "hasanthehun", "2026-08-19", _xmd_input()))
+    assert entry["tweet_ids"] == []
+    assert "503" in entry["warning"]
+    assert waits == [30.0, 30.0]
+    assert len(client.requests) == 3
+
+
+def test_xmd_error_body_with_http_200_is_a_warning_not_zero_posts():
+    client = _FakeClient([_FakeResp(200, {"error": {"code": "import_busy", "message": "try later"}})])
+    entry = asyncio.run(_resolve_handle_xmd(client, "hasanthehun", "2026-08-19", _xmd_input()))
+    assert entry["tweet_ids"] == []
+    assert "HTTP 200" in entry["warning"] and "import_busy" in entry["warning"]
+    assert entry["complete_walk"] is False
+
+
+def test_xmd_5xx_warning_includes_error_body_snippet(monkeypatch):
+    monkeypatch.setenv("CN_XMD_RETRY_ATTEMPTS", "1")
     resp = _FakeResp(502, text='{\n  "title": "Bad gateway",\n  "detail": "upstream X fetch timed out"\n}')
     entry = asyncio.run(_resolve_handle_xmd(_FakeClient([resp]), "hasanthehun", "2026-08-19", _xmd_input()))
     assert "502" in entry["warning"]

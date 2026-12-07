@@ -18,10 +18,10 @@ import httpx
 import mistralai.workflows as workflows
 import mistralai.workflows.plugins.mistralai as workflows_mistralai
 
-from worker.cn import cndata, compute, config, grok_login, history, report, sources, store
+from worker.cn import claimcheck, cndata, compute, config, grok_login, history, report, sources, store
 from worker.cn import index as idx
 from worker.cn.analysis import ControlSet, DataBundle, analyze, known_finding_ids
-from worker.cn.models import AstroturfMapperInput, CampaignAssessment, vector_enabled
+from worker.cn.models import AstroturfMapperInput, CampaignAssessment, ClaimCheckInput, ClaimSummary, vector_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -286,6 +286,9 @@ def _build_bundle(reader: idx.IndexReader, targets: list, p: AstroturfMapperInpu
         per_rater = _ratings_per_rater(rbn)
         chosen = sorted(raters, key=lambda r: (-per_rater.get(r, 0), r))[:p.max_raters_history]
         histories = reader.rater_histories(chosen, note_ids, p.baseline_sample_per_rater)
+    first_rating = {}
+    if vector_enabled(p, "enrollment_cohorts") and not m.get("enrollment_has_creation_time") and raters:
+        first_rating = {pid: a["first_ms"] for pid, a in reader.rater_activity(raters).items() if a["first_ms"]}
     membership = reader.global_membership(raters) if vector_enabled(p, "global_clusters") else None
     exclude = set(all_tweets)
 
@@ -313,6 +316,7 @@ def _build_bundle(reader: idx.IndexReader, targets: list, p: AstroturfMapperInpu
         targets=targets, notes=notes, ratings_by_note=rbn, status_by_note=status, enrollment=enrollment,
         enrollment_has_creation_time=bool(m.get("enrollment_has_creation_time")), rater_totals=totals,
         rater_histories=histories, global_membership=membership, control_provider=control_provider,
+        rater_first_rating=first_rating,
         ratings_available=bool((m.get("rows") or {}).get("ratings")),
         status_available=bool(m.get("status_available")), enrollment_available=bool(m.get("enrollment_available")),
     )
@@ -501,3 +505,65 @@ async def cn_send_alert(lines: list[str]) -> dict:
     about an hour in total). If every attempt fails the watch run fails, nothing is marked
     delivered, and the next run alerts again."""
     return await history.send_alert(lines)
+
+
+def _claim_check_sync(p: ClaimCheckInput, snapshot_key: str, run_id: str) -> dict:
+    with open(os.path.join(_artifact_dir(run_id), "targets.json")) as f:
+        targets = json.load(f)
+    with idx.IndexReader(snapshot_key) as reader:
+        manifest = reader.manifest
+        findings, seen = claimcheck.run(reader, targets, p)
+    rows = claimcheck.verdicts(findings, p.claim)
+    warnings = [f"@{t['handle']}: {t['warning']}" for t in targets if t.get("warning")]
+    out = {
+        "findings": findings,
+        "verdicts": rows,
+        "targets": [{k: v for k, v in t.items() if k != "tweet_ids"} for t in targets],
+        "data_sources": {"snapshot_key": snapshot_key, "snapshot_date": manifest.get("snapshot_date"),
+                         "built_at": manifest.get("built_at")},
+        "warnings": warnings,
+    }
+    claimcheck.assert_no_participant_ids(out, seen)
+    return out
+
+
+@workflows.activity(start_to_close_timeout=timedelta(hours=4), retry_policy_max_attempts=2,
+                    sticky_to_worker=True, heartbeat_timeout=HEARTBEAT)
+async def cn_claim_check(p: ClaimCheckInput, snapshot_key: str, run_id: str) -> dict:
+    """Groups, recurrence, authenticity and comparison checks for a claim; counts only."""
+    if config.remote_compute():
+        with open(os.path.join(_artifact_dir(run_id), "targets.json")) as f:
+            targets = json.load(f)
+        args = {"p": p.model_dump(mode="json"), "snapshot_key": snapshot_key, "run_id": run_id, "targets": targets}
+        return await compute.run_job("claim_check", args, _heartbeat, _heartbeat_details())
+    return await _blocking(_claim_check_sync, p, snapshot_key, run_id, label="claim check")
+
+
+@workflows.activity(start_to_close_timeout=timedelta(minutes=10), retry_policy_max_attempts=2)
+async def cn_claim_report(res: dict, p: ClaimCheckInput) -> dict:
+    """Summary and markdown report. The model only writes the summary; its verdicts must copy the
+    table exactly, or it gets one retry, after which the summary is generated from the table."""
+    rows = res["verdicts"]
+    summary = {"text": claimcheck.deterministic_summary(rows), "source": "generated from the verdict table"}
+    if p.write_summary:
+        problems: list = []
+        try:
+            client = workflows_mistralai.get_mistral_client()
+            messages = [{"role": "user", "content": claimcheck.summary_prompt(p.claim_text, rows)}]
+            for _ in range(2):
+                resp = await client.chat.parse_async(model=p.model, temperature=0.2, response_format=ClaimSummary, messages=messages)
+                parsed = resp.choices[0].message.parsed
+                data = parsed.model_dump() if hasattr(parsed, "model_dump") else dict(parsed)
+                ok, problems = claimcheck.validate_summary(data, rows)
+                if ok:
+                    summary = {"text": data["summary"], "source": f"written by {p.model}, verdicts checked against the table"}
+                    break
+                messages += [{"role": "assistant", "content": json.dumps(data)[:20000]},
+                             {"role": "user", "content": "These do not match the table: " + json.dumps(problems) + ". Redo it."}]
+            else:
+                summary["note"] = "model summary rejected: " + "; ".join(problems[:5])
+        except Exception as e:
+            summary["note"] = f"model summary unavailable: {e}"[:500]
+    md = claimcheck.render_markdown(res["findings"], rows, summary, p, res["data_sources"], res.get("warnings"))
+    claimcheck.assert_no_participant_ids({"summary": summary, "report": md}, set())
+    return {"summary": summary, "report_markdown": md}

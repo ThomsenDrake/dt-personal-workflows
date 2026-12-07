@@ -1,15 +1,17 @@
 """End-to-end: the real workflows on a local Temporal dev server, against a fake Community Notes
 snapshot server, a fake x.md API, a fake webhook and a fake LLM."""
 import asyncio
+import json
 import os
+import re
 import uuid
 
 import pytest
 
 from worker.cn import cndata, packing, store
-from worker.cn.models import CampaignAssessment
+from worker.cn.models import CampaignAssessment, ClaimSummary
 from worker.workflows import activities
-from worker.workflows.cn_astroturf_mapper import CnAstroturfMapper, CnAstroturfWatch, CnIndexIngest
+from worker.workflows.cn_astroturf_mapper import CnAstroturfMapper, CnAstroturfWatch, CnClaimCheck, CnIndexIngest
 
 from fakes import CN_BASE, HOOK_URL, XMD_BASE, FakeNet, world_files
 
@@ -38,6 +40,10 @@ class FakeLLM:
 
     async def parse_async(self, model, temperature, response_format, messages):
         self.calls += 1
+        if response_format is ClaimSummary:
+            rows = json.loads(messages[0]["content"].split("Checks:\n", 1)[1])
+            return _Resp(ClaimSummary(verdicts=[{"check_id": r["check_id"], "verdict": r["verdict"]} for r in rows],
+                                      summary="synthetic claim summary"))
         parsed = CampaignAssessment(
             overall_summary="synthetic",
             per_handle=[{
@@ -78,6 +84,7 @@ ACTIVITIES = [
     activities.cn_mirror_index, activities.cn_resolve_targets, activities.cn_analyze,
     activities.cn_llm_assessment, activities.cn_send_alert, activities.cn_commit_history,
     activities.cn_watch_alerts, activities.cn_commit_watch, activities.cn_render_report,
+    activities.cn_claim_check, activities.cn_claim_report,
 ]
 
 
@@ -89,7 +96,7 @@ async def _run(fn):
     env = await temporal_testing.WorkflowEnvironment.start_local(
         search_attributes=[SearchAttributeKey.for_keyword("OtelTraceId"), SearchAttributeKey.for_keyword("TemporalScheduledById")])
     try:
-        async with create_test_worker(env, [CnAstroturfMapper, CnIndexIngest, CnAstroturfWatch], ACTIVITIES, task_queue="default"):
+        async with create_test_worker(env, [CnAstroturfMapper, CnIndexIngest, CnAstroturfWatch, CnClaimCheck], ACTIVITIES, task_queue="default"):
             return await fn(env.client)
     finally:
         await env.shutdown()
@@ -157,3 +164,53 @@ def test_ingest_then_mapper_then_watch_end_to_end(env_setup):
     ratings_gets = [u for m, u in net.requests if m == "GET" and "noteRatings" in u]
     assert len(ratings_gets) == 2, "the ratings shards are downloaded once, by the ingest run only"
     assert os.path.isdir(os.path.join(os.environ["CN_INDEX_DIR"], "artifacts"))
+
+
+@pytest.fixture
+def claim_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("CN_INDEX_DIR", str(tmp_path / "index"))
+    monkeypatch.setenv("CN_BUCKETS", "4")
+    monkeypatch.setenv("CN_GLOBAL_CLUSTERS", "false")
+    monkeypatch.setenv("X_MD_BASE_URL", XMD_BASE)
+    monkeypatch.setattr(cndata, "CN_DATA_BASE", CN_BASE)
+    monkeypatch.setattr(cndata, "CN_MAX_SHARDS", 8)
+    monkeypatch.setattr(cndata, "CN_PROBE_MAX_ATTEMPTS", 1)
+    files, posts, truth, _ = world_files(seed=2, campaign=False, targets=4)
+    net = FakeNet(files, posts)
+    net.install(monkeypatch)
+    llm = FakeLLM()
+    monkeypatch.setattr(activities.workflows_mistralai, "get_mistral_client", lambda: llm)
+    return net, llm
+
+
+def test_claim_check_end_to_end(claim_env):
+    net, llm = claim_env
+    payload = {
+        "group_handles": ["@target0", "target1", "target2"],
+        "test_handles": ["target3", "nobody"],
+        "claim_text": "A bloc of about 500 accounts brigades notes on these accounts.",
+        "claim": {"group_size": 500, "present_on": {"target0": 480}},
+        "batch_null_draws": 20,
+        "control_sets": 3,
+    }
+
+    async def flow(client):
+        await _exec(client, "cn-index-ingest", {"global_clusters": False})
+        return await _exec(client, "cn-claim-check", payload)
+
+    res = asyncio.run(_run(flow))
+
+    assert res["workflow"] == "cn-claim-check"
+    ids = [r["check_id"] for r in res["verdicts"]]
+    assert ids == ["C1", "C2", "C3", "C4", "C5:target0", "C6", "C7", "C8"]
+    assert all(r["verdict"] in ("consistent", "not consistent", "not tested") for r in res["verdicts"])
+    assert res["summary"]["text"] == "synthetic claim summary"
+    f = res["findings"]
+    assert f["group_handles"] == ["target0", "target1", "target2"]
+    assert f["coverage"]["target3"]["notes"] > 0 and f["coverage"]["nobody"]["notes"] == 0
+    assert "anti_leave_one_out" in f["per_account"]["target0"]
+    assert f["authenticity"]["anti"]["size"] == f["groups"]["anti"]["size"]
+    assert f["authenticity"]["other_raters"]["start"]["members_with_ratings"] > 0
+    assert any("@nobody" in w for w in res["warnings"])
+    assert "# Community Notes claim check" in res["report_markdown"]
+    assert not re.search(r"[0-9A-F]{32,}", json.dumps(res)), "no participant ID may reach the result"

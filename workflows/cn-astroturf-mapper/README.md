@@ -2,13 +2,14 @@
 
 > This workflow is one self-contained package in the personal Mistral workflows monorepo — see the [repo-root README](../../README.md).
 
-Three [Mistral Workflows](https://docs.mistral.ai/studio/workflows/quickstarts/your-first-workflow) on one worker that map **potential** X Community Notes astroturfing / coordinated-rating campaigns against a list of X handles (the potential *targets*):
+Four [Mistral Workflows](https://docs.mistral.ai/studio/workflows/quickstarts/your-first-workflow) on one worker that map **potential** X Community Notes astroturfing / coordinated-rating campaigns against a list of X handles (the potential *targets*):
 
 | Workflow | What it does | Run it |
 | --- | --- | --- |
 | `cn-index-ingest` | Builds a Parquet index of X's [public Community Notes dataset](https://communitynotes.x.com/guide/en/under-the-hood/download-data) for the newest daily snapshot | daily schedule |
 | `cn-astroturf-mapper` | Audits the given handles against the index | on demand (the Vibe skill) |
 | `cn-astroturf-watch` | Re-audits a watchlist, diffs each handle against its previous run and posts an alert | daily schedule, after ingest |
+| `cn-claim-check` | Checks a stated brigading claim: one-sided rater groups, how they recur, whether their accounts look authentic, how the imbalance compares with other accounts | on demand |
 
 > **Privacy guardrail (do not remove).** The public dataset exposes raters and note authors only as hashed pseudonymous `participantId`s. These workflows **never** map participantIds back to X handles or accounts — they report coordination *clusters of pseudonymous IDs*, never identities. Re-identification would violate X's data terms; attribution requires external data and is out of scope. Findings are hypotheses for human review, not proof of a campaign.
 
@@ -67,7 +68,7 @@ All report pseudonymous IDs only, with `finding_id`s the LLM must cite.
 
 - **Co-rating clusters (`C-`)** — union-find on Jaccard ≥ `min_co_rating_overlap`; exact pairs up to 2M candidates, MinHash LSH beyond.
 - **V1 cross-handle raters (`X-`)**, **V2 direction lockstep (`L-`, `D-` clusters)**, **V4 note-author coordination (`A-`, `AD-`)**, **V5 synchronized bursts (`S-`)** — as before.
-- **V3 enrollment cohorts (`E-`)** — only when the snapshot publishes an account-creation time. Current snapshots only publish `timestampOfLastStateChange`, which follows scorer runs; cohorts on it would be scorer-batch artifacts, so the vector reports itself unavailable instead.
+- **V3 enrollment cohorts (`E-`)** — target-note raters grouped by the day they joined. Current snapshots publish no account-creation time (only `timestampOfLastStateChange`, which follows scorer runs), so the day of each rater's first rating stands in (`params.day_basis: "first_rating"`), and a day is flagged only when it has at least `enrollment_cohort_min_size` starts and is improbable (Poisson p ≤ `enrollment_cohort_max_p_value`, default 0.001) against that month's average day.
 - **V6 baseline / permutation null** — rater histories come from the index (up to `baseline_sample_per_rater` per rater for the `max_raters_history` most active target raters).
 - **V7 rater concentration (`K-`)** — thin-history accounts that mostly rate the targets.
 - **V8 tag lockstep** — identical rating-reason tags inside a cluster against random pairs.
@@ -94,7 +95,7 @@ Controls must be built the way production builds them: with one whole account pe
 
 ## Handle sources
 
-- **x.md** (default, `handle_source: "xmd"`) — `GET {X_MD_BASE_URL}/api/v1/profiles/{handle}/posts`. Each post's `id` joins to the CN `tweetId`. `history_scope: "full"` walks the whole history (from 2006-03-21, capped at `max_history_posts`); `"recent"` covers `lookback_days`. 429 fails with an actionable error; 403/404/5xx only add a per-handle `warning`. `X_MD_API_KEY` (Bearer) raises the import allowance — it is not an X API token.
+- **x.md** (default, `handle_source: "xmd"`) — `GET {X_MD_BASE_URL}/api/v1/profiles/{handle}/posts`. Each post's `id` joins to the CN `tweetId`. `history_scope: "full"` walks the whole history (from 2006-03-21, capped at `max_history_posts`); `"recent"` covers `lookback_days`. 429 fails with an actionable error; 502/503/504 are retried (honouring `Retry-After`, `CN_XMD_RETRY_ATTEMPTS` attempts in total, default 4, each wait capped at `CN_XMD_RETRY_MAX_SECONDS`, default 60) before they, like 403/404/other 5xx and an `error` body returned with HTTP 200, add a per-handle `warning`. `X_MD_API_KEY` (Bearer) raises the import allowance — it is not an X API token.
 - **Resolution cache** — with `use_resolution_cache` (default on), a complete earlier fetch is reused and only posts since its newest post are fetched.
 - **xAI Grok X Search** (`"grok_x_search"`, `XAI_API_KEY`) and the **Grok CLI** (`"grok_cli"`, cached login) return post URLs inside model output, so every ID is checked: it must come from a URL under the requested handle and its snowflake timestamp must fall in the requested window. Rejected IDs are counted (`ids_rejected`) and flagged. `"auto"` tries x.md first.
 - **Grok CLI login** — with `grok_cli` / `auto` and no cached login, the run pauses on a pending input whose label shows the device URL and code (`__get_pending_inputs`); submit `{"task_id": ..., "input": {"user_code": "<code>"}}` with `__submit_input`. The label is part of the execution's event history; the result and the `get_grok_auth` query never carry the code, and the CLI's token file is never read.
@@ -136,8 +137,33 @@ How watch avoids losing alerts:
 - `findings.vectors`: every detector's params, summary and rows; cluster member lists are capped at 50 IDs in the result (`members_total` keeps the count), fewer when the result would exceed its size budget
 - `changes_since_last_run`: per handle severity change, score delta, new clusters, new noted posts
 - watch only, `alert`: `alerts` owed (handle, `alert_id`, reasons, new clusters), `sent`, `delivered`
-- `llm_assessment`: verdicts and evidence items that each cite finding IDs; `citation_check` counts dropped claims. Severity and score always come from the detector, and a "targeted" verdict without a valid citation is reverted.
+- `llm_assessment`: verdicts and evidence items that each cite finding IDs; `citation_check` counts dropped claims. Severity and score always come from the detector, and a "targeted" verdict without a valid citation, or on a handle whose calibrated severity is none, is reverted.
 - `data_sources` (snapshot date, rows per table, artifact directory), `report_markdown`, `disclaimer`
+
+## Claim check (`cn-claim-check`)
+
+Tests a specific claim ("a bloc of ~500 accounts rates notes against these people 53-to-1") instead of searching for coordination. Counts only: participant IDs build the groups and never leave the worker; the result and report are checked for ID-like strings before they are returned.
+
+1. **Groups.** On the claim's target accounts (`group_handles`), raters who rated notes on at least `min_handles` of them, at least `min_ratings` times, and voted against the poster in at least `one_sided_threshold` of those ratings form the against-poster group; at most 1 − threshold, the for-poster group. A vote is against the poster when it calls a misleading note helpful or a not-misleading note not helpful.
+2. **Recurrence on every account.** For each target and `test_handles` account: members present, posts reached, members on 1 / 3+ / a quarter / half of the noted posts, median members per note, overlap between notes' member sets, direction. With `leave_one_out`, each target is also measured with groups rebuilt from the other targets only.
+3. **Authenticity.** Against active mixed raters and every other rater on the same notes: first-rating dates (the dataset has no creation time) with a month-matched same-day batching test, enrollment state (removed, earned out), lifetime ratings and the share on the audited accounts, and hours to rate against other raters on the same note.
+4. **Comparison.** The same group rule on each `comparison_sets` entry and on every pair inside it, so the against : for ratio can be read against other accounts.
+5. **Outcome.** Share of the targets' misleading notes now rated Helpful, against `control_sets` matched control sets.
+
+Verdicts are fixed rules, each `consistent`, `not consistent` or `not tested`:
+
+| check | rule |
+| --- | --- |
+| C1 group size | observed within a factor of 2 of `claim.group_size` |
+| C2 agreement | within 3 points of `claim.agreement_pct` (agreement with the group's majority on each note) |
+| C3 helpful ratio | observed at least half of `claim.helpful_ratio` on misleading notes |
+| C4 baseline | raters outside the group within 10 points of `claim.unconnected_helpful_pct` |
+| C5 per account | members present within a factor of 2 of each `claim.present_on` entry |
+| C6 same accounts recur | at least a quarter of present members rated half or more of an account's noted posts (leave-one-out where available) |
+| C7 inauthentic accounts | any authenticity signal fires (recent starts, same-day batches, narrow, removed, fast) |
+| C8 unusual imbalance | the targets' against : for ratio exceeds every comparison set's |
+
+C1–C5 run only for numbers the claim states. With `write_summary`, the model writes a short summary that must repeat every verdict exactly (one retry); otherwise the summary is generated from the table. Input: `group_handles` (required), `test_handles`, `comparison_sets` (`{"name": [handles]}`), `claim_text`, `claim`, the group rule (`min_handles` 2, `min_ratings` 5, `one_sided_threshold` 0.9), `leave_one_out`, `batch_null_draws`, `control_sets`, and the handle-resolution fields of the mapper. See `examples/sample_claim_input.json`. Output: `verdicts`, `summary`, `findings` (groups, per_account, authenticity, outcomes, comparison, coverage), `warnings` (handles x.md could not resolve), `report_markdown`. With `CN_COMPUTE=mistral_cloud` the check runs on its own compute VM like the analysis.
 
 ## Limitations
 
@@ -145,6 +171,7 @@ How watch avoids losing alerts:
 - All signals are correlations on pseudonymous IDs; organic partisan brigading can look similar. The viewpoint model and controls reduce that, they do not remove it.
 - Raters who always rate at the same delay after a note appears keep their synchrony under the timing null; concentration, tag lockstep and global clusters cover that case.
 - Control sets are other noted posts, not accounts matched on audience; a handle with an unusually engaged audience can still stand out.
+- The claim check cannot tell real people coordinating through established accounts from organic partisans: both pass the authenticity checks. Comparison accounts are chosen by whoever runs it.
 
 ## Layout
 
@@ -153,7 +180,7 @@ workflows/cn-astroturf-mapper/
   worker/
     pyproject.toml, uv.lock          # pinned dependencies (install from the lock)
     src/worker/workflows/
-      cn_astroturf_mapper.py         # the three workflows
+      cn_astroturf_mapper.py         # the four workflows
       activities.py                  # sticky activities (index, resolve, analyze, LLM, alerts)
     src/worker/cn/
       cndata.py                      # snapshot discovery, shard probing, downloads
@@ -163,6 +190,9 @@ workflows/cn-astroturf-mapper/
       detectors.py, graph.py         # detectors; exact / MinHash LSH similarity graph
       viewpoint.py, scoring.py       # matrix factorization; control calibration
       analysis.py                    # all detectors over one data bundle
+      claimcheck.py                  # claim check: run, verdicts, summary checks, report, ID guard
+      blocs.py, authenticity.py      # one-sided groups and recurrence; account authenticity checks
+      comparison.py                  # the group rule on comparison accounts
       report.py, history.py          # LLM prompt + citation checks, markdown; run history, alerts
       evaluation.py                  # synthetic worlds with planted campaigns
       compute.py                     # runs the index build and the analysis on Mistral Cloud VMs
@@ -170,7 +200,7 @@ workflows/cn-astroturf-mapper/
       worker.py                      # the worker
       compute_job.py                 # what a compute VM runs
     tests/                           # unit, index, eval gate, end-to-end on a local Temporal server
-  examples/  run_execution.py, run_eval.py, sample_input.json, sample_watch_input.json
+  examples/  run_execution.py, run_eval.py, sample_input.json, sample_watch_input.json, sample_claim_input.json
   skill/SKILL.md
 ~~~
 

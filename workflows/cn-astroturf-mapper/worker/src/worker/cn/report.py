@@ -111,8 +111,9 @@ def build_prompt(compact: dict, valid_ids: list) -> str:
 
 def validate_assessment(assessment: dict, known: set, scores: dict) -> tuple[dict, dict]:
     """Drop evidence items whose finding_ids are empty or unknown; record what was dropped. A handle
-    with no supported evidence cannot be marked targeted. Severity and score are copied from the
-    detector (scores: {handle: {"severity", "coordination_score"}}), never taken from the model."""
+    with no supported evidence, or whose calibrated severity is none, cannot be marked targeted.
+    Severity and score are copied from the detector (scores: {handle: {"severity",
+    "coordination_score"}}), never taken from the model."""
     total = dropped = 0
     examples = []
 
@@ -138,6 +139,9 @@ def validate_assessment(assessment: dict, known: set, scores: dict) -> tuple[dic
         if ha.get("targeted") and not ha["evidence"]:
             ha["targeted"] = False
             ha["verdict_note"] = "model verdict had no evidence that cites known findings; set to not targeted"
+        elif ha.get("targeted") and ha["severity"] in (None, "none"):
+            ha["targeted"] = False
+            ha["verdict_note"] = "model said targeted but the calibrated severity is none; set to not targeted"
     for name, va in (assessment.get("vectors") or {}).items():
         if isinstance(va, dict):
             va["evidence"] = check(va.get("evidence"))

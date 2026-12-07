@@ -462,6 +462,21 @@ class IndexReader:
                                 f"WHERE raterId IN (SELECT id FROM q_raters)").fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
+    def rater_activity(self, participant_ids) -> dict:
+        """{participantId: {"first_ms", "last_ms", "n", "active_days"}} over each rater's whole rating
+        history, read from the rater-bucketed layout in one pass."""
+        if not participant_ids:
+            return {}
+        self._ids_table("q_activity", participant_ids)
+        files = self._bucket_files("ratings_by_rater", "q_activity")
+        if not files:
+            return {}
+        rows = self.con.execute(
+            f"SELECT raterId, min(createdAtMillis), max(createdAtMillis), count(*), count(DISTINCT createdAtMillis // 86400000) "
+            f"FROM read_parquet({self._files_sql(files)}) WHERE raterId IN (SELECT id FROM q_activity) GROUP BY raterId").fetchall()
+        return {r[0]: {"first_ms": int(r[1] or 0), "last_ms": int(r[2] or 0), "n": int(r[3]), "active_days": int(r[4])}
+                for r in rows}
+
     def rater_histories(self, participant_ids, exclude_note_ids, per_rater: int, seed: int = 12345) -> dict:
         if not participant_ids or per_rater <= 0:
             return {}

@@ -90,7 +90,20 @@ async def analyze(p: dict, snapshot_key: str, run_id: str, history_namespace: st
     return res
 
 
-JOBS = {"build_index": build_index, "analyze": analyze}
+async def claim_check(p: dict, snapshot_key: str, run_id: str, targets: list) -> dict:
+    from worker.cn import index as idx
+    from worker.cn import store
+    from worker.cn.models import ClaimCheckInput
+    from worker.workflows import activities as a
+
+    if not idx.read_manifest(snapshot_key):
+        if not await store.download_snapshot(snapshot_key, heartbeat=a._heartbeat):
+            raise RuntimeError(f"index snapshot {snapshot_key} is not in the bucket")
+    _write_json(os.path.join(a._artifact_dir(run_id), "targets.json"), targets)
+    return await asyncio.to_thread(a._claim_check_sync, ClaimCheckInput(**p), snapshot_key, run_id)
+
+
+JOBS = {"build_index": build_index, "analyze": analyze, "claim_check": claim_check}
 
 
 def main(job_file: str) -> int:

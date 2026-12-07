@@ -92,8 +92,18 @@ def validate_ids(ids: list, since: str, until: str) -> tuple[list, list]:
     return kept, rejected
 
 
+def _retry_delay(retry_after: Optional[str], attempt: int) -> float:
+    try:
+        wait = float(retry_after) if retry_after else 5.0 * 2 ** (attempt - 1)
+    except ValueError:
+        wait = 5.0 * 2 ** (attempt - 1)
+    return max(0.0, min(wait, config.x_md_retry_max_seconds()))
+
+
 async def _resolve_handle_xmd(client, handle: str, since: str, p: AstroturfMapperInput) -> dict:
-    """x.md bulk-history route for one handle (see module docs). Degrades to a per-handle warning on 401/403/404/other 4xx/5xx."""
+    """x.md bulk-history route for one handle (see module docs). 502/503/504 are retried (honouring
+    Retry-After, CN_XMD_RETRY_ATTEMPTS in total); then, like 401/403/404 and other 4xx/5xx, they
+    degrade to a per-handle warning."""
     seen = set()
     tweet_ids = []
     until = None
@@ -102,6 +112,7 @@ async def _resolve_handle_xmd(client, handle: str, since: str, p: AstroturfMappe
     warning = None
     walk_complete = False
     cap = _post_cap(p)
+    retries = 0
     while len(tweet_ids) < cap:
         params = {
             "since": since,
@@ -113,6 +124,11 @@ async def _resolve_handle_xmd(client, handle: str, since: str, p: AstroturfMappe
         if until:
             params["until"] = until
         r = await client.get(f"/api/v1/profiles/{handle}/posts", params=params)
+        if r.status_code in (502, 503, 504) and retries + 1 < config.x_md_retry_attempts():
+            retries += 1
+            await asyncio.sleep(_retry_delay(r.headers.get("Retry-After"), retries))
+            continue
+        retries = 0
         if r.status_code == 429:
             raise RuntimeError(
                 f"x.md rate limited on @{handle} (Retry-After: {r.headers.get('Retry-After', '?')}s); "
@@ -139,6 +155,12 @@ async def _resolve_handle_xmd(client, handle: str, since: str, p: AstroturfMappe
             body = r.json()
         except ValueError:
             warning = f"x.md returned a non-JSON response for @{handle}; no posts resolved for this handle"
+            break
+        if isinstance(body, dict) and body.get("error") and not body.get("posts"):
+            detail = " ".join(json.dumps(body.get("error"))[:200].split())
+            warning = (f"x.md returned an error with HTTP 200 for @{handle}; "
+                       + (f"partial: {len(tweet_ids)} posts resolved before the error" if tweet_ids else "no posts resolved for this handle")
+                       + f" — {detail}")
             break
         for post in body.get("posts", []):
             pid = str(post.get("id") or "")

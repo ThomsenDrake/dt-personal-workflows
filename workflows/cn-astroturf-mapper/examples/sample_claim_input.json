@@ -1,0 +1,16 @@
+{
+  "group_handles": ["hasanthehun", "mehdirhasan", "cenkuygur", "anakasparian"],
+  "test_handles": ["Mike_from_PA", "fr0gan", "TheOmniLiberal"],
+  "comparison_sets": {
+    "left_commentators": ["briantylercohen", "Acyn", "kylegriffin1", "MeidasTouch"],
+    "right_commentators": ["catturd2", "libsoftiktok", "RealCandaceO", "benshapiro"]
+  },
+  "claim_text": "On the notes Destiny brigades, they use a network of about 4-500ish accounts that vote the same way roughly 98% of the time. Rating notes against Hasan as helpful at a 53-to-1 ratio. The same subset of those 525 accounts keeps showing up, roughly 520 of them on Hasan's notes. While this voting bloc rates notes targeting Destiny's enemies as helpful 98% of the time, the baseline for accounts unconnected to this bloc is only 56%.",
+  "claim": {
+    "group_size": 525,
+    "agreement_pct": 98,
+    "helpful_ratio": 53,
+    "unconnected_helpful_pct": 56,
+    "present_on": {"hasanthehun": 520}
+  }
+}

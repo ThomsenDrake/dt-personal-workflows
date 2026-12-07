@@ -17,6 +17,7 @@ from collections import defaultdict
 from typing import Optional
 
 MISLEADING = "MISINFORMED_OR_POTENTIALLY_MISLEADING"
+EPS = 1e-9
 
 
 def helpful(level: str) -> bool:
@@ -60,8 +61,8 @@ def build_groups(data: dict, handles: list, min_handles: int = 2, min_ratings: i
     need = min(min_handles, len(handles))
     active = [p for p in per_rater if len(handles_of[p]) >= need and len(per_rater[p]) >= min_ratings]
     share = {p: sum(against_poster(cls, lv) for _, _, cls, lv in per_rater[p]) / len(per_rater[p]) for p in active}
-    anti = {p for p in active if share[p] >= threshold}
-    pro = {p for p in active if share[p] <= 1 - threshold}
+    anti = {p for p in active if share[p] >= threshold - EPS}
+    pro = {p for p in active if share[p] <= 1 - threshold + EPS}
     return {"anti": anti, "pro": pro, "mixed": set(active) - anti - pro, "active": set(active), "all": set(per_rater),
             "handles_of": handles_of, "per_rater": per_rater}
 

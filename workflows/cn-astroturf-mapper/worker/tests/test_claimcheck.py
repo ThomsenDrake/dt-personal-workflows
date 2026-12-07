@@ -96,6 +96,19 @@ def test_build_groups_finds_the_planted_one_sided_groups():
     assert s["anti"]["present_on"]["a1"] >= len(anti)
 
 
+def test_group_thresholds_include_raters_exactly_on_the_boundary():
+    w = World()
+    for h in ("b1", "b2"):
+        w.account(h, notes=5)
+    edge = pid("edge", 0)
+    rows = [(h, nid, n["classification"]) for h in ("b1", "b2") for nid, n in w.data[h]["notes"].items()]
+    for i, (h, nid, cls) in enumerate(rows):
+        w.data[h]["ratings"][nid].append({"noteId": nid, "participantId": edge, "createdAtMillis": T0,
+                                          "helpfulness": against_level(cls) if i == 0 else for_level(cls)})
+    g = blocs.build_groups(w.data, ["b1", "b2"])
+    assert edge in g["pro"], "10% against with threshold 0.9 is in the for-poster group"
+
+
 def test_recurrence_tells_a_fixed_group_from_a_rotating_one():
     fixed, anti, _, _ = standard_world(anti_coverage=1.0)
     r = blocs.recurrence(fixed.data["a1"], anti)
